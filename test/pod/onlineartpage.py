@@ -608,6 +608,16 @@ def lyrics_tests(ctx):
     expect('Saved' not in [t for t, _ in texts], 'no row is marked')
     m.open_lyrics(1); m.click('oa_lsave')
     expect(m.fs[LRC] == TXT_SYNCED.encode(), 'the second candidate saved: its text exactly')
+    # stock's own online-lyrics cache (read before the track's .lrc): the saved track's copy goes before the reload, the others stay
+    m = AM(OA.Site()); m.open(); m.ready(); m.open_lyrics(0)
+    stale, other = '/mnt/mmc/.downpic/02 Karma Police.lrc', '/mnt/mmc/.downpic/03 Subterranean Homesick Alien.lrc'
+    m.fs[stale] = b'[00:01.00]wrong song'; m.fs[other] = b'[00:01.00]keep'; m.calls = []
+    m.click('oa_lsave')
+    names = [c[0] for c in m.calls]
+    expect(stale not in m.fs and m.fs.get(other) == b'[00:01.00]keep' and LRC in m.fs, 'saving removes stock\'s cached lyrics of that track only')
+    expect(('unlink', stale) in m.calls and names.index('unlink') < names.index('mclLoadExLyric'), 'before the reload, so stock reads the saved file')
+    m = AM(OA.Site()); m.open(); m.ready(); m.open_lyrics(0); m.calls = []; m.click('oa_lsave')
+    expect(not any(c[0] == 'unlink' for c in m.calls), 'no cached copy: nothing is removed')
     m = AM(OA.Site()); m.fs[FOLDER + '/02 Karma Police.LRC'] = b'upper'; m.open(); m.ready(); m.open_lyrics(0)
     expect(m.text('oa_lsave') == 'Replace Lyrics', 'an upper-case .LRC counts as an existing one')
     # names: no extension, dots in the folder

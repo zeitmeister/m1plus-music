@@ -88,6 +88,8 @@ static struct {
     grid_t g, gl, gd; /* thumbnails; the candidate rows' texts; the confirmation's cover */
     char artist[256], album[256], title[256]; /* (the worker's copies are cut on a character boundary) */
     char dir[OA_PATH], lrc[OA_PATH];
+    char dpc
+        [OA_PATH]; /* stock's cached lyrics name for the track (oa_track): its file name, the last extension made .lrc */
     unsigned secs;
     int mode, chip, off[2]; /* 0 tabs, 1 cover, 2 lyrics; the tab; each tab's scroll offset while a detail is up */
     int chip_x[3], chip_len[2], chip_down;
@@ -1022,11 +1024,27 @@ static int oa_on_use(void *ctx, void *e) {
     return RET_OK;
 }
 
+/* Stock's loader reads its own online-lyrics cache before the track's .lrc (0x5d37c4..0x5d38c0: /mnt/mmc/.downpic/<name>.lrc, or /tmp/.downpic/ without
+ * /tmp/mmc_add), so a lyric it once matched (often the wrong song) would hide the one just saved: that cached copy is removed. Other cached lyrics stay. */
+static void oa_drop_stock_cache(void) {
+    static const char *const dir[2] = {"/mnt/mmc/.downpic/", "/tmp/.downpic/"};
+    char p[OA_PATH + 24];
+    int k;
+    for (k = 0; oa.dpc[k]; ++k)
+        if (oa.dpc[k] == '/') return; /* a name, never a path */
+    if (!oa.dpc[0]) return;
+    for (k = 0; k < 2; ++k) {
+        snprintf(p, sizeof p, "%s%s", dir[k], oa.dpc);
+        if (!access(p, F_OK)) unlink(p);
+    }
+}
+
 static int oa_on_save(void *ctx, void *e) {
     (void)ctx;
     (void)e;
     if (oa.mode != 2 || !oa.lw || oa.nln <= 0) return RET_OK;
     if (pn_lyr_save(oa.di, oa.lrc)) {
+        oa_drop_stock_cache(); /* before the reload, so stock reads the saved file */
         /* stock's own lyric save (0x537cbc): the playing track's lyrics read again and Now Playing told to rebuild its rows, so they show without a restart */
         mclLoadExLyric();
         *(unsigned char *)FORCE_REFRESH = 1;
@@ -1088,6 +1106,13 @@ static int oa_track(void) {
     snprintf(oa.album, sizeof oa.album, "%s", cc_str(rec, REC_ALBUM));
     snprintf(oa.title, sizeof oa.title, "%s", cc_str(rec, REC_TITLE));
     if (!oa.title[0]) snprintf(oa.title, sizeof oa.title, "%s", cc_str(rec, REC_NAME));
+    { /* stock's loader (0x5d3670) builds the cache name the same way: the file name (record +8), strrchr '.', strcpy ".lrc" */
+        int i, d = -1;
+        snprintf(oa.dpc, sizeof oa.dpc, "%s", cc_str(rec, REC_NAME));
+        for (i = 0; oa.dpc[i]; ++i)
+            if (oa.dpc[i] == '.') d = i;
+        if (d >= 0 && (unsigned)d + 5 <= sizeof oa.dpc) memcpy(oa.dpc + d, ".lrc", 5);
+    }
     {
         int pos = 0, len = 0;
         oa.secs = get_playtimeandlength(&pos, &len) == 1 && len > 0 ? (unsigned)len : 0;
