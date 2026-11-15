@@ -78,6 +78,9 @@ Real status-bar appearance remains a device-validation concern.
 remaining value, clamped at zero. They replace the visibility of stock time labels rather
 than competing with stock text writes. Invalid lengths restore stock labels.
 Missing time widgets disable that portion without disabling tint.
+The queue position (`3/12`) is stock's `label_index`, written by `show_player_face` (`0x53be24`: `widget_lookup`
+recursive, `"%d/%d"` of `mclGetPlayPos() + 1` and the queue size); the asset centres it between the times
+(100, 379, 120 x 18, 14 px grey, insensitive) in place of hiding it.
 
 The page tick reads six stock info labels and rewrites changed, complete strings only.
 It spaces colons and units, translates Genre/Year, and spaces quality separators when the

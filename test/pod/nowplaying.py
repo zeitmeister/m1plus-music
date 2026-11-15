@@ -760,8 +760,10 @@ def run(ctx):
     expect(f('view_buttons').y == 392 and f('view_buttons').y + f('view_buttons').h == 450, 'the transport row is 392..450')
     expect(all(f(n).get('visible') == 'false' for n in ('np_remaining', 'np_elapsed')) and all(f(n).get('sensitive') == 'false' for n in ('np_remaining', 'np_elapsed', 'label_playlen', 'label_playtime', 'img_np_tint')),
            'np_remaining and np_elapsed start hidden; the labels and the gradient are insensitive')
-    for n in ('label_index', 'img_hr'):
-        expect(rect(n)[2:] == (0, 0) and f(n).get('visible') == 'false' and f(n).get('sensitive') == 'false', f'{n} is kept, hidden and insensitive at 0x0')
+    expect(rect('img_hr')[2:] == (0, 0) and f('img_hr').get('visible') == 'false' and f('img_hr').get('sensitive') == 'false', 'img_hr is kept, hidden and insensitive at 0x0')
+    expect(rect('label_index') == (100, mn.TIMES_Y, 120, mn.TIMES_H) and f('label_index').get('visible') != 'false' and f('label_index').get('sensitive') == 'false'
+           and all(f('label_index').get(f'style:{s}:font_size') == '14' and f('label_index').get(f'style:{s}:text_align_h') == 'center' for s in ('normal', 'disable', 'focused')),
+           'the queue position (stock label_index, "3/12") is centred between the times, 14 px, shown and insensitive')
     expect(f('label_album') in f('view_info').children and 'label_album' not in [c.name for c in f('view').children], 'the album line is on the info page, not under the art')
     expect(f('label_info') in f('view_info').children, 'the quality line is on the info page, not between the times')
     expect(f('img_np_tint') is ui.find('view_local').children[0] and rect('img_np_tint') == (0, 0, 320, 450), 'the gradient is the first child of view_local, window sized')

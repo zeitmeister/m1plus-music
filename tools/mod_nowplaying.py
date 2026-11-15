@@ -17,7 +17,7 @@
 The window is the cover's colour, darkened (patch/nowplaying.c writes bg_color per track; the asset's is the neutral
 tone), under a static black gradient (np_tint.png, alpha 0.15 at the top to 0.92 at the bottom) that is the
 first child of view_local. The album line, the "3/12" index and the quality line are not on the art page: label_album
-stays on the info page, label_index is hidden at 0x0 like img_hr, label_info stays on the info page.
+stays on the info page, label_index (the queue position) is centred between the times, img_hr is hidden at 0x0, label_info stays on the info page.
 
 What demo drives here, by name (disasm.py xref, docs/ui.md): scrlabel_title, scrlabel_artist, img_playcover,
 label_index ("%d/%d"), label_info, label_album/genre/year/size/location ("%s:%s"), label_playtime, label_playlen,
@@ -97,6 +97,7 @@ BAR = 6
 TIMES_Y, TIMES_H, TIMES_W = 379, 18, 72   # 14 px: "-0:00:00" is 8 characters (test/pod/nowplaying.py measures it)
 ROW_Y = 392                      # transport row 392..450, glyphs centred on 421
 ROW_H = H - ROW_Y
+INDEX = (M + TIMES_W, TIMES_Y, W - 2 * (M + TIMES_W), TIMES_H)   # the queue position between the elapsed and the remaining time
 SVV_H = TIMES_Y + TIMES_H        # slide_view_view ends under the times, which it parents (the row overlaps its last 5 px, on top)
 # transport slots: x, w (sum 320 incl. 4 px edges); the image_wait spinner centres on play
 SLOTS = {'btn_playmode': (4, 56), 'btn_prev': (64, 60), 'btn_play': (124, 72), 'btn_next': (196, 60), 'btn_queue': (260, 56)}
@@ -285,9 +286,9 @@ def apply_ui(root):
     move(svv, 0, 0, W, SVV_H)
     sv.set('self_layout', f'default(x=0,y=0,w=100%,h={SLIDE_H})'); move(sv, 0, 0, W, SLIDE_H)
 
-    # ---- the grabber is Back; the index, the Hi-Res tag and the album line are not on the art page
+    # ---- the grabber is Back; the Hi-Res tag and the album line are not on the art page (the index moves to the times row, below)
     ret = find(root, 'btn_return'); move(ret, *RETURN); img_button(ret, 'np_grabber', 'np_grabber_down')
-    hide(find(root, 'label_index')); hide(find(root, 'img_hr'))
+    hide(find(root, 'img_hr'))
     fav = find(root, 'btn_fav'); move(fav, FAV_X, BTN_Y, BTN, BTN); fav.set('style:pressed:icon', 'np_unfav_down')
     more = find(root, 'btn_more'); move(more, MORE_X, BTN_Y, BTN, BTN); img_button(more, 'np_more', 'np_more_down')
 
@@ -331,8 +332,11 @@ def apply_ui(root):
     text_style(rem, TIMES_PX, GREY, 'right')
     el = awtk_ui.Widget('label', pt.x, pt.y, pt.w, pt.h, [('name', 'np_elapsed'), ('visible', 'false')])
     text_style(el, TIMES_PX, GREY, 'left')
-    svv.children += [rem, el]
-    for w in (pt, pl, rem, el): w.set('sensitive', 'false')   # decoration; patch/nowplaying.c swaps the stock times and ours
+    # the queue position ("3/12": stock's show_player_face writes label_index with "%d/%d", looked up by name, recursive) centred between the times
+    idx = find(root, 'label_index'); parent_of(root, idx).children.remove(idx)
+    move(idx, *INDEX); text_style(idx, TIMES_PX, GREY, 'center'); idx.remove('visible')
+    svv.children += [rem, el, idx]
+    for w in (pt, pl, rem, el, idx): w.set('sensitive', 'false')   # decoration; patch/nowplaying.c swaps the stock times and ours
     dots = find(root, 'slide_indicator'); move(dots, *DOTS)
     dots.set('size', str(DOTS[3])); dots.set('spacing', '10')
     dots.set('style:normal:selected_fg_color', DOT_ON); dots.set('style:normal:fg_color', DOT_OFF)
@@ -413,13 +417,13 @@ def check_touch(root):
         x, y, w, h = rects[n]; t = hit(root, (0, 0, W, H), x + w // 2, y + h // 2)
         assert inside(t, find(root, n)), f'touch at the centre of {n} lands on {t.name or t.type}'
         assert w >= 44 and h >= 30 and (n == 'slider_play' or h >= 44), f'{n}: touch target {w}x{h} too small'
-    for n in ('img_hr', 'label_index'):
+    for n in ('img_hr',):
         hr = find(root, n); assert hr.w == 0 and hr.h == 0 and hr.get('sensitive') == 'false' and hr.get('visible') == 'false', f'{n} must stay out of the way'
     for x, y in ((W // 2, ART_Y + ART // 2), (ART_X + 8, ART_Y + ART - 8), (M + 20, TITLE_Y + TITLE_H // 2), (M + 20, ARTIST_Y + ARTIST_H // 2)):
         t = hit(root, (0, 0, W, H), x, y)
         assert inside(t, sv), f'touch at ({x},{y}) on the cover page lands on {t.name or t.type}, not the slide_view'
     # the decoration never takes a touch
-    for n in ('img_np_tint', 'img_np_scrim_lyrics', 'img_np_scrim_info', 'img_np_shadow', 'np_remaining', 'np_elapsed', 'label_playtime', 'label_playlen', 'img_repeata', 'img_repeatb', 'image_wait'):
+    for n in ('img_np_tint', 'img_np_scrim_lyrics', 'img_np_scrim_info', 'img_np_shadow', 'np_remaining', 'np_elapsed', 'label_playtime', 'label_playlen', 'label_index', 'img_repeata', 'img_repeatb', 'image_wait'):
         assert find(root, n).get('sensitive') == 'false', f'{n} must be insensitive'
     return [(n, rects[n]) for n in PROBES]
 
