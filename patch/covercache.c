@@ -356,7 +356,7 @@ int cc_find_album(const char *album) {
  * the album artist is a separate column the Albums query does not fetch), so that is the artist sorted by.
  * The "Unknown Album" row (id -1) stays last. The stock deque is never touched: the sorted view is an array of
  * the rows' stock numbers (a heapsort, no libc callback into the payload), and cc_open_album gets the stock number.
- * The Artist Cover Flow keeps the stock order of an artist's albums (album title, NOCASE: the same query's group by).
+ * The Artist Cover Flow has its own order, by release year (cc_year_order, below).
  */
 static int fold(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 
@@ -440,6 +440,100 @@ unsigned *cc_album_order(void *albums) {
 }
 
 void *cc_row(void *albums, const unsigned *order, unsigned i) { return deque_at(albums, order ? order[i] : i); }
+
+/* Songs by path: stock's own song query (getAllMusic's `select * from songtable`, same database, same row callback) with `where fileurl in (...)`, the paths with their quotes
+ * doubled, in a heap string (25 paths of 255 bytes are over the Library filter's 1 KB buffer: pq_filter then leaves the statement as it is, which is as correct). The callback
+ * leaves the rows in *tools_pdeq_directory (toolsQueryDbTable clears it first); *pdeq_showlist is not touched. The deque is the rows in the database's order, NULL when the query
+ * failed or found none; the caller reads it, then cc_song_rows_done() clears it (stock clears it after every list it loads). Used by the Daily Mix and the year order below. */
+void *cc_song_rows(const char *const *paths, unsigned np) {
+    static const char head[] = "select * from songtable where fileurl in (";
+    unsigned i, n = sizeof head + 1;
+    const char *p;
+    char *sql, *o;
+    void *dq = (void *)0;
+    for (i = 0; i < np; ++i) {
+        for (p = paths[i]; *p; ++p) n += 2;
+        n += 3;
+    }
+    sql = calloc(n, 1);
+    if (!sql) return (void *)0;
+    memcpy(sql, head, sizeof head - 1);
+    o = sql + sizeof head - 1;
+    for (i = 0; i < np; ++i) {
+        if (i) *o++ = ',';
+        *o++ = '\'';
+        for (p = paths[i]; *p; ++p) {
+            if (*p == '\'') *o++ = '\'';
+            *o++ = *p;
+        }
+        *o++ = '\'';
+    }
+    *o++ = ')';
+    if (toolsQueryDbTable(STOCK_DB_PATH, sql, STOCK_SONG_ROW, 0) >= 0) dq = *(void **)PDEQ_TOOLS_TMP;
+    free(sql);
+    return dq && deque_size(dq) ? dq : (void *)0;
+}
+
+void cc_song_rows_done(void) { deque_clear(*(void **)PDEQ_TOOLS_TMP); }
+
+/* The year order of one artist's (or composer's) albums, the Artist Cover Flow's shelf: oldest first, the newest at the right end. An album row of the stock artist query
+ * (`select id,album,songer,fileurl`) carries no year, so the year is its representative track's (the row's fileurl), read with one cc_song_rows query; a year outside
+ * 1000..2999 (the album page's rule) is unknown. Albums with no known year follow the dated ones, the All songs row (the All albums card) stays last, and ties keep the stock order
+ * (album title, NOCASE). NULL (stock order): no year known at all, more than YEAR_MAX albums, a failed query or no memory. */
+#define YEAR_MAX 1000
+static int *yo_year __attribute__((section(".scratch")));
+
+static int yo_cmp(unsigned a, unsigned b) {
+    int ca = I(so_rec[a], REC_ID) == ID_ALL_SONGS, cb = I(so_rec[b], REC_ID) == ID_ALL_SONGS;
+    int ya = yo_year[a], yb = yo_year[b];
+    if (ca != cb) return ca - cb;
+    if (!ya != !yb) return !ya - !yb;
+    if (ya != yb) return ya < yb ? -1 : 1;
+    return a < b ? -1 : a > b;
+}
+
+unsigned *cc_year_order(void *albums) {
+    unsigned n = albums ? deque_size(albums) : 0, np = 0, i, j, m, dated = 0;
+    const char **paths;
+    unsigned *v = (unsigned *)0;
+    void *rows;
+    if (n < 2 || n > YEAR_MAX) return (unsigned *)0;
+    paths = calloc(n, sizeof *paths);
+    yo_year = calloc(n, sizeof *yo_year);
+    if (!paths || !yo_year) goto out;
+    for (i = 0; i < n; ++i) {
+        const char *p = cc_str(deque_at(albums, i), REC_PATH);
+        if (*p) paths[np++] = p;
+    }
+    rows = np ? cc_song_rows(paths, np) : (void *)0;
+    m = rows ? deque_size(rows) : 0;
+    for (j = 0; j < m; ++j) {
+        void *t = deque_at(rows, j);
+        const char *p = cc_str(t, REC_PATH);
+        int y = I(t, REC_YEAR);
+        if (y < 1000 || y > 2999) continue;
+        for (i = 0; i < n; ++i)
+            if (!yo_year[i] && !strcmp(cc_str(deque_at(albums, i), REC_PATH), p)) yo_year[i] = y, ++dated;
+    }
+    if (rows) cc_song_rows_done();
+    if (!dated) goto out;
+    v = calloc(n, sizeof *v);
+    so_rec = calloc(n, sizeof *so_rec);
+    if (!v || !so_rec) {
+        free(v);
+        v = (unsigned *)0;
+        goto out;
+    }
+    for (i = 0; i < n; ++i) v[i] = i, so_rec[i] = deque_at(albums, i);
+    cc_heapsort(v, n, yo_cmp);
+out:
+    free(so_rec);
+    so_rec = (void **)0;
+    free(yo_year);
+    yo_year = (int *)0;
+    free(paths);
+    return v;
+}
 
 /* The track the player is on: the stock readers (get_playtimeandlength, the lock screen) take the position
  * mclGetPlayPos and the row of the play queue (a deque_t * at PLAY_QUEUE) at it; "queued" is 0 <= position < size. */

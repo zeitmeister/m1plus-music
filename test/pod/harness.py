@@ -675,7 +675,7 @@ class Machine:
             self.setword(pod.DATA['PDEQ_SHOWLIST'][0], self.new_deque(items))
             ret = len(items)
         elif name == 'toolsQueryDbTable':
-            # `select * from songtable where fileurl in ('a','b')` (the Daily Mix's own query, payload dm_rows): clears *tools_pdeq_directory, then the song row callback fills it
+            # `select * from songtable where fileurl in ('a','b')` (the Daily Mix's and the artist year order's query, payload cc_song_rows): clears *tools_pdeq_directory, then the song row callback fills it
             # with the library's rows (class_lists[0xf001], else the shown list) that match, in reverse library order (the database's order is not the mix's)
             sql = self.read_cstr(a1)
             self.calls.append(('toolsQueryDbTable', self.read_cstr(a0), sql, a2, a3))

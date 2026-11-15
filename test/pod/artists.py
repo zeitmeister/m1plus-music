@@ -86,6 +86,28 @@ def artists_tests(ctx):
                  for y in range(0, O['CFL_ALBUM_Y'] - 6, 3) for x in range(0, lw, 2))
         expect(ok, 'at the first album nothing is drawn to its left in landscape (the host frame of that ring)')
 
+    # 32c. The artist's shelf is in release order: oldest at the left, the newest at the right, an undated album after the dated ones, the card last.
+    #      The years are the albums' representative tracks' (one song query by path); a tap still opens the album's stock row.
+    my = artists_machine()
+    for r in my.class_lists[O['CLASS_ALBUMS']]:
+        year = {'Kind of Blue': 1959, 'Bitches Brew': 1970}.get(my.read_cstr(my.word(r + O['REC_ALBUM'])), 0)
+        my.setword(r + O['REC_YEAR'], year)
+    my.call(open_, count=5000000); my.call(PSYMS['ar_open'], a0=0, count=8000000)
+    q = [c for c in my.calls if c[0] == 'toolsQueryDbTable']
+    expect(len(q) == 1 and "fileurl in ('/mnt/mmc/Miles Davis/Kind of Blue/1.flac'" in q[0][2], f'one song query by the albums\' paths ({q})')
+    shown = []
+    for v in range(4):
+        my.calls.clear(); put_value(my, v); my.call(PSYMS['on_changed'], count=2000000)
+        shown += [c[2] for c in my.calls if c[0] == 'widget_set_text_utf8' and c[1] == my.widgets['label_album']]
+    expect(shown == ['Kind of Blue', 'Bitches Brew', 'Jazz Hits', 'All albums'], f'oldest to newest, the undated album after, the card last ({shown})')
+    put_value(my, 1); my.call(PSYMS['on_changed'], count=2000000)
+    my.tap(O['CF_CX'])
+    expect(('navigator_to_with_context', 'albuminfo_page', O['CLASS_ARTIST_ALBUMS'], 2) in my.calls
+           and my.read_cstr(my.word(my.deques[my.opened_album[2]][2] + O['REC_ALBUM'])) == 'Bitches Brew',
+           'the second cover (Bitches Brew) opens its own stock row (2)')
+    m0 = artists_machine(); m0.call(open_, count=5000000); m0.call(PSYMS['ar_open'], a0=0, count=8000000)
+    expect(('widget_set_text_utf8', m0.widgets['label_album'], 'Kind of Blue') in m0.calls, 'no year known: the stock order stays')
+
     # 33. The card: All albums over the artist; it opens our Songs page on all the artist's songs (the Songs button's call: the artist is put into the
     #     browsing record by loadAlbumList(0xf004, artist), loadAlbumdetailList turns it into the All songs class 0xff11), not an album page.
     put_value(m, 3)

@@ -1495,40 +1495,7 @@ static unsigned dm_mix_find(void *dq, const char *const *paths, unsigned np, uns
     return found;
 }
 
-/* The mix's rows alone, not the library: stock's own song query (getAllMusic's `select * from songtable`, same database, same row callback) with `where fileurl in (...)`,
- * the paths with their quotes doubled, in a heap string (25 paths of 255 bytes are over the Library filter's 1 KB buffer: pq_filter then leaves the statement as it is, which
- * is as correct). The callback leaves the rows in *tools_pdeq_directory (toolsQueryDbTable clears it first); *pdeq_showlist is not touched. The deque is the rows in the
- * database's order, NULL when the query failed or found none; the caller reads it, then dm_rows_done() clears it (stock clears it after every list it loads). */
-static void *dm_rows(const char *const *paths, unsigned np) {
-    static const char head[] = "select * from songtable where fileurl in (";
-    unsigned i, n = sizeof head + 1;
-    const char *p;
-    char *sql, *o;
-    void *dq = (void *)0;
-    for (i = 0; i < np; ++i) {
-        for (p = paths[i]; *p; ++p) n += 2;
-        n += 3;
-    }
-    sql = calloc(n, 1);
-    if (!sql) return (void *)0;
-    memcpy(sql, head, sizeof head - 1);
-    o = sql + sizeof head - 1;
-    for (i = 0; i < np; ++i) {
-        if (i) *o++ = ',';
-        *o++ = '\'';
-        for (p = paths[i]; *p; ++p) {
-            if (*p == '\'') *o++ = '\'';
-            *o++ = *p;
-        }
-        *o++ = '\'';
-    }
-    *o++ = ')';
-    if (toolsQueryDbTable(STOCK_DB_PATH, sql, STOCK_SONG_ROW, 0) >= 0) dq = *(void **)PDEQ_TOOLS_TMP;
-    free(sql);
-    return dq && deque_size(dq) ? dq : (void *)0;
-}
-
-static void dm_rows_done(void) { deque_clear(*(void **)PDEQ_TOOLS_TMP); }
+/* The mix's rows alone, not the library: cc_song_rows (patch/covercache.c), cleared by cc_song_rows_done once read. */
 
 static int dp_open(void); /* the page (below): 0 once it is up or already open */
 
@@ -1546,7 +1513,7 @@ static void dm_play_at(const char *const *paths, unsigned np, const char *want, 
     const char *sel[MIX_SONGS];
     unsigned at[MIX_SONGS], m = 0, k = 0, i, n, start;
     void *lib, *queue = (void *)0, *small = (void *)0, *saved, *pick;
-    lib = np ? dm_rows(paths, np) : (void *)0;
+    lib = np ? cc_song_rows(paths, np) : (void *)0;
     if (lib) dm_mix_find(lib, paths, np, at);
     for (i = 0; lib && i < np; ++i)
         if (at[i] != ~0u && !access(paths[i], F_OK)) sel[m] = paths[i], at[m++] = at[i];
@@ -1556,7 +1523,7 @@ static void dm_play_at(const char *const *paths, unsigned np, const char *want, 
     else if (shuffle && m)
         k = pod_rand(m);
     if (k >= m) {
-        dm_rows_done();
+        cc_song_rows_done();
         pod_toast(TR("Storage unavailable"));
         return;
     }
@@ -1586,7 +1553,7 @@ static void dm_play_at(const char *const *paths, unsigned np, const char *want, 
     }
     if (queue) deque_destroy(queue);
     if (small) deque_destroy(small);
-    dm_rows_done();
+    cc_song_rows_done();
 }
 
 /* From the first song (the card's disc). */
@@ -2433,14 +2400,14 @@ static void dp_keys(void) {
 static void dp_songs(void) {
     const char *paths[MIX_SONGS];
     unsigned at[MIX_SONGS], np = dm_paths(paths), i;
-    void *lib = np ? dm_rows(paths, np) : (void *)0;
+    void *lib = np ? cc_song_rows(paths, np) : (void *)0;
     dp.rows = np ? calloc(np, sizeof(pick_t)) : (pick_t *)0;
     if (lib && dp.rows) {
         dm_mix_find(lib, paths, np, at);
         for (i = 0; i < np; ++i)
             if (at[i] != ~0u && !access(paths[i], F_OK)) dm_rec_copy(&dp.rows[dp.n++], deque_at(lib, at[i]));
     }
-    if (lib) dm_rows_done();
+    if (lib) cc_song_rows_done();
 }
 
 /* The page. 0 once it is up (or already open); -1 when nothing could be made (no song of the mix left in the library and on the card: the usual message; no window, an asset

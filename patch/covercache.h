@@ -81,6 +81,14 @@ int cc_sort_set(
 unsigned *cc_album_order(
     void *albums); /* heap array of the rows in display order; NULL = stock order (Album mode, or no memory) */
 void *cc_row(void *albums, const unsigned *order, unsigned i); /* display row i of the list */
+unsigned *cc_year_order(
+    void *
+        albums); /* an artist's album rows by release year, oldest first (undated after, the All songs row last); NULL = stock order */
+void *cc_song_rows(
+    const char *const *paths,
+    unsigned
+        np); /* the library's song rows with these paths (stock's song query), NULL: none; then cc_song_rows_done() */
+void cc_song_rows_done(void); /* clears the rows cc_song_rows left */
 void *cc_playing(void); /* the stSongInfo of the track the player is on, NULL if nothing is queued */
 
 /* The cache builder, shared by Cover Flow (its Preparing screen, and Settings > Library > Rebuild Covers) and the
