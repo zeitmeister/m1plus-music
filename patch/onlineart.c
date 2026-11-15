@@ -30,6 +30,7 @@
 #include "pcnet.h"
 #include "pcdetail.h"
 #include "search.h"
+#include "lyrics.h"
 
 #define I(w, off) (*(int *)((char *)(w) + (off)))
 
@@ -1029,6 +1030,7 @@ static int oa_on_save(void *ctx, void *e) {
         /* stock's own lyric save (0x537cbc): the playing track's lyrics read again and Now Playing told to rebuild its rows, so they show without a restart */
         mclLoadExLyric();
         *(unsigned char *)FORCE_REFRESH = 1;
+        ly_recheck(); /* an untimed .lrc gives stock no rows: the lyrics page reads it itself */
         oa.saved |= 1u << oa.di;
         oa.save_failed = 0;
         oa_leave();

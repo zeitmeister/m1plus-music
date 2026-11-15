@@ -35,11 +35,19 @@
  *
  * Only the lines that touch the view are laid out (the label of line i is slot i % LY_POOL, a window of LY_POOL lines round the anchor); a label is
  * touched only when its line, style, opacity, size or position changed. Every failure leaves the stock list showing.
+ *
+ * Plain lyrics: stock's .lrc reader keeps only timed lines, so an untimed .lrc (LRCLIB's plain lyrics, saved by Find Cover & Lyrics) gives no rows and stock shows "No
+ * lyrics". While stock has no rows the playing track's .lrc (or .LRC) is read once per track (ly_plain_load: at most LY_PLAIN_CAP bytes), and when it has no time tag at all
+ * its lines take the stock rows' place (ly.plain; ly_time is then never reached, so no line is current): every line at full opacity, a free vertical scroll with no return
+ * to a current line, no seek and no dots. label_lyricmsg is hidden meanwhile and given back as stock left it. Stock rows always win: they replace the plain lines.
  */
 #include "offsets.inc"
 #include "stock.h"
 #include "home.h"
 #include "lyrics.h"
+#include "covercache.h"
+
+#define LY_PLAIN_CAP 49152u /* an untimed .lrc read: the bytes kept (the size Find Cover & Lyrics saves at most) */
 
 static struct {
     void *win, *src, *view, *box,
@@ -75,6 +83,13 @@ static struct {
     unsigned ck_t, dtimer;
     unsigned char ht[LY_MAX]; /* rows of each line, 0 not measured yet */
     unsigned char fc[LY_MAX]; /* face of each measured line */
+    /* Plain lyrics (an untimed .lrc): the lines, NUL-separated in ptxt (heap), line i at ptxt + poff[i]; phash the track whose .lrc was looked at (0: look again);
+     * msg is label_lyricmsg, hidden while the plain lines show, msgvis what to give it back. */
+    int plain, msgvis;
+    char *ptxt;
+    unsigned poff[LY_MAX];
+    unsigned phash;
+    void *msg;
 } ly __attribute__((section(".scratch")));
 
 /* The damped spring, 1024 x g(t) every 10 ms, g = e^(-zeta wn t) (cos wd t + zeta / sqrt(1 - zeta^2) sin wd t), zeta 0.72, wn 12 /s, wd = wn sqrt(1 - zeta^2):
@@ -111,14 +126,27 @@ __attribute__((noinline)) int ly_delay(int i, int c) {
 
 /* The time of stock row i; a missing row is never reached. */
 static int ly_time(int i) {
-    void *c = widget_get_child(ly.src, (unsigned)i);
+    void *c;
+    if (ly.plain) return 0x7fffffff; /* untimed: never current */
+    c = widget_get_child(ly.src, (unsigned)i);
     return c ? widget_get_prop_int(c, "lrc_time", 0x7fffffff) : 0x7fffffff;
 }
 
 /* The text of stock row i into buf (LY_BUF bytes); 0 when the row or its text is missing. */
 static int ly_text(int i, char *buf) {
-    void *c = widget_get_child(ly.src, (unsigned)i);
+    void *c;
     buf[0] = 0;
+    if (ly.plain) {
+        if (i < 0 || i >= ly.n || !ly.ptxt) return 0;
+        {
+            const char *t = ly.ptxt + ly.poff[i];
+            int k = 0;
+            while (t[k] && k < LY_BUF - 1) buf[k] = t[k], ++k; /* each line is under LY_BUF bytes (ly_plain_parse) */
+            buf[k] = 0;
+        }
+        return 1;
+    }
+    c = widget_get_child(ly.src, (unsigned)i);
     if (!c || widget_get_text_utf8(c, buf, LY_BUF) != RET_OK) {
         buf[0] = 0;
         return 0;
@@ -319,7 +347,9 @@ static void ly_hide(int slot) {
 /* Line i at y in the box: the label of its slot takes the text, style, size, opacity and place it needs. */
 static void ly_place(int i, int y) {
     int slot = i % LY_POOL, rows = ly_rows(i), face = ly.fc[i];
-    unsigned op = ly.browse ? (i == ly.cur ? 255 : LY_BROWSE_OP) : ly_opacity(i - (ly.cur < 0 ? -1 : ly.cur));
+    unsigned op = ly.plain    ? 255
+                  : ly.browse ? (i == ly.cur ? 255 : LY_BROWSE_OP)
+                              : ly_opacity(i - (ly.cur < 0 ? -1 : ly.cur));
     void *w = ly.lab[slot];
     op = op * ly_edge(y, rows) / 255;
     if (!op) { /* faded out at the edge */
@@ -532,6 +562,129 @@ static void ly_poll(unsigned now) {
     if (!len && ly.dvis[0]) ly.dirty = 1;
 }
 
+/* New lyrics (n lines): nothing of the old ones is kept. */
+static void ly_reset(int n) {
+    int i;
+    memset(ly.ht, 0, sizeof ly.ht);
+    for (i = 0; i < LY_POOL; ++i) ly.line[i] = ly.mv[i] = -1, ly.sel[i] = 0xff, ly.o0[i] = 0;
+    ly.n = n, ly.cur = -1, ly.base = 0, ly.man = 0, ly.gd = 0, ly.browse = ly.hold = 0, ly.sig = 0, ly.dirty = 1;
+    ly.pad = ly.ck_ok = 0, ly.fresh = 1, memset(ly.dop, 0, sizeof ly.dop);
+}
+
+/* The plain lines go (stock rows came, or another track): label_lyricmsg is given back as stock left it, and the lines are gone until the tick lays out new ones. */
+static void ly_plain_drop(void) {
+    if (ly.msg && ly.msgvis) {
+        widget_set_sensitive(ly.msg, 1);
+        widget_set_visible(ly.msg, 1, 0);
+    }
+    free(ly.ptxt);
+    ly.ptxt = (char *)0;
+    ly.plain = ly.msgvis = 0;
+    ly_reset(0);
+    ly.cur = -1;
+}
+
+/* A tag [<letters, digits or dots>:...] at s (a time [01:23.45] or a header [ar:...]; "[Chorus]" or "[Verse 1: X]" is text): its length, 0 for none.
+ * *timed is set for a time tag (digits before the colon). */
+static int ly_tag(const char *s, const char *end, int *timed) {
+    const char *p = s + 1;
+    int digits = 1;
+    if (s >= end || *s != '[') return 0;
+    while (p < end && ((*p >= '0' && *p <= '9') || (*p >= 'a' && *p <= 'z') || (*p >= 'A' && *p <= 'Z') || *p == '.')) {
+        if (!(*p >= '0' && *p <= '9')) digits = 0;
+        ++p;
+    }
+    if (p == s + 1 || p >= end || *p != ':') return 0;
+    while (p < end && *p != ']') ++p;
+    if (p >= end) return 0;
+    if (digits) *timed = 1;
+    return (int)(p + 1 - s);
+}
+
+/* The lines of an untimed .lrc, in place: buf (n bytes, buf[n] writable) becomes NUL-separated lines, off[k] the start of line k, at most max lines. A header tag ([ar:...])
+ * is dropped with its line; spaces round a line are trimmed; a blank line stays as one empty line between verses (none first, last or twice); a line is cut at a
+ * character boundary to fit LY_BUF; a UTF-8 BOM is skipped. Returns the number of lines, 0 when there is none or the text has a time tag (stock's to show). */
+__attribute__((noinline)) int ly_plain_parse(char *buf, unsigned n, unsigned *off, int max) {
+    char *end = buf + n, *p = buf, *o = buf;
+    int k = 0, timed = 0, blank = 0;
+    if (n >= 3 && (unsigned char)buf[0] == 0xef && (unsigned char)buf[1] == 0xbb && (unsigned char)buf[2] == 0xbf)
+        p += 3;
+    while (p < end && k < max) {
+        char *e = p, *a, *b;
+        int tagged = 0, t;
+        while (e < end && *e != '\n') ++e;
+        a = p, b = e;
+        while ((t = ly_tag(a, b, &timed)) > 0) a += t, tagged = 1;
+        if (timed) return 0;
+        while (a < b && (*a == ' ' || *a == '\t')) ++a;
+        while (b > a && (b[-1] == ' ' || b[-1] == '\t' || b[-1] == '\r')) --b;
+        if (b - a > LY_BUF - 1) { /* cut at a character boundary */
+            b = a + LY_BUF - 1;
+            while (b > a && ((unsigned char)*b & 0xc0) == 0x80) --b;
+        }
+        if (a == b) {
+            if (!tagged && k) blank = 1;
+        } else {
+            if (blank && k < max - 1) {
+                off[k++] = (unsigned)(o - buf);
+                *o++ = 0;
+            }
+            blank = 0;
+            off[k++] = (unsigned)(o - buf);
+            while (a < b) *o++ = *a++; /* o never passes a: a forward copy in place */
+            *o++ = 0;
+        }
+        p = e < end ? e + 1 : end;
+    }
+    return k;
+}
+
+/* The playing track's path hashed (FNV-1a, never 0), 0 when nothing plays. */
+static unsigned ly_track_hash(void) {
+    const char *p = cc_str(cc_playing(), REC_PATH);
+    unsigned h = 2166136261u;
+    if (!*p) return 0;
+    for (; *p; ++p) h = (h ^ (unsigned char)*p) * 16777619u;
+    return h | !h;
+}
+
+/* The playing track's untimed .lrc into ly.ptxt / ly.poff (the file name with its extension replaced by .lrc, else .LRC: Find Cover & Lyrics' rule). Its line count, 0
+ * when there is no file, it is empty or timed, or no memory. */
+static int ly_plain_load(void) {
+    char path[LY_BUF + 8];
+    const char *src = cc_str(cc_playing(), REC_PATH);
+    unsigned len = 0, k, dot = 0, got = 0;
+    int fd, r, n;
+    char *buf;
+    while (src[len] && len < LY_BUF) ++len;
+    if (!len || src[len]) return 0;
+    for (k = 0; k < len; ++k) {
+        if (src[k] == '/') dot = 0;
+        if (src[k] == '.') dot = k;
+    }
+    if (!dot) dot = len;
+    memcpy(path, src, dot);
+    memcpy(path + dot, ".lrc", 5);
+    if (access(path, F_OK)) {
+        memcpy(path + dot, ".LRC", 5);
+        if (access(path, F_OK)) return 0;
+    }
+    fd = open(path, O_RDONLY, 0);
+    if (fd < 0) return 0;
+    buf = calloc(LY_PLAIN_CAP + 1, 1);
+    while (buf && got < LY_PLAIN_CAP && (r = read(fd, buf + got, LY_PLAIN_CAP - got)) > 0) got += (unsigned)r;
+    close(fd);
+    n = buf && got ? ly_plain_parse(buf, got, ly.poff, LY_MAX) : 0;
+    if (n <= 0) {
+        free(buf);
+        return 0;
+    }
+    ly.ptxt = buf;
+    return n;
+}
+
+void ly_recheck(void) { ly.phash = 0; }
+
 void ly_tick(void) {
     int n;
     unsigned now;
@@ -543,25 +696,40 @@ void ly_tick(void) {
     }
     n = (int)widget_count_children(ly.src);
     if (n > LY_MAX) n = LY_MAX;
-    if (n <= 0) {
-        if (ly.n) { /* the lyrics are gone: the stock message shows */
+    if (n > 0) {
+        ly.phash = 0; /* the next song without rows looks for its .lrc again */
+        if (ly.plain) ly_plain_drop(); /* stock's rows win */
+        if (ly_sig(n) != ly.sig || n != ly.n) { /* new lyrics: nothing of the old ones is kept */
+            ly_reset(n);
+            ly.sig = ly_sig(n);
+        }
+    } else {
+        unsigned h = ly_track_hash();
+        if (h != ly.phash) { /* another track (or a .lrc just saved): its untimed .lrc, if it has one */
+            ly.phash = h;
+            if (ly.plain) ly_plain_drop();
+            if (h && (n = ly_plain_load()) > 0) {
+                ly_reset(n);
+                ly.plain = 1;
+                ly.msgvis = widget_get_visible(ly.msg);
+            }
+        }
+        if (ly.plain && ly.msg && widget_get_visible(ly.msg)) { /* stock says "No lyrics": ours show instead */
+            ly.msgvis = 1;
+            widget_set_visible(ly.msg, 0, 0);
+            widget_set_sensitive(ly.msg, 0);
+        }
+        if (!ly.plain && ly.n) { /* the lyrics are gone: the stock message shows */
             memset(ly.ht, 0, sizeof ly.ht);
             ly.n = 0, ly.cur = -1, ly.base = 0, ly.man = 0, ly.browse = ly.hold = 0, ly.sig = 0, ly.dirty = 1;
             ly.pad = ly.fresh = ly.ck_ok = 0, memset(ly.dop, 0, sizeof ly.dop);
             memset(ly.line, 0xff, sizeof ly.line);
             memset(ly.mv, 0xff, sizeof ly.mv);
         }
-    } else if (ly_sig(n) != ly.sig || n != ly.n) { /* new lyrics: nothing of the old ones is kept */
-        int i;
-        memset(ly.ht, 0, sizeof ly.ht);
-        for (i = 0; i < LY_POOL; ++i) ly.line[i] = ly.mv[i] = -1, ly.sel[i] = 0xff, ly.o0[i] = 0;
-        ly.n = n, ly.cur = -1, ly.base = 0, ly.man = 0, ly.gd = 0, ly.browse = ly.hold = 0, ly.sig = ly_sig(n),
-        ly.dirty = 1;
-        ly.pad = ly.ck_ok = 0, ly.fresh = 1, memset(ly.dop, 0, sizeof ly.dop);
     }
     if (ly.n > 0) {
         ly_poll(now);
-        if (ly.browse && !ly.down &&
+        if (ly.browse && !ly.plain && !ly.down &&
             (int)(now - ly.touch_at) >= LY_IDLE_MS) { /* the user let go: back to the current line, eased */
             ly.browse = 0;
             ly_follow();
@@ -645,6 +813,7 @@ static void ly_label(void *w) {
 }
 
 void ly_stop(void) {
+    free(ly.ptxt);
     if (ly.timer) timer_remove(ly.timer);
     if (ly.dtimer) timer_remove(ly.dtimer);
     memset(&ly, 0, sizeof ly);
@@ -657,6 +826,7 @@ void ly_start(void *win) {
     ly.src = widget_lookup(win, "scroll_lrc", 1);
     ly.view = widget_lookup(win, "view_lrc", 1);
     ly.box = widget_lookup(win, "np_lyrics", 1);
+    ly.msg = widget_lookup(win, "label_lyricmsg", 1); /* none: the plain lines show without hiding it */
     if (!ly.src || !ly.view || !ly.box) goto fail;
     for (i = 0; i < LY_POOL; ++i) {
         ly.lab[i] = label_create(ly.box, 0, 0, LY_W, LY_LINE_H);

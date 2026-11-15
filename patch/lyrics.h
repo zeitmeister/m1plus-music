@@ -11,3 +11,5 @@ void ly_start(void *win);
 void ly_tick(void);
 /* The page is over (or replaced): the animation timer goes, the state is cleared. */
 void ly_stop(void);
+/* A .lrc was just written for the playing track (Find Cover & Lyrics): the next tick reads it again when stock shows no rows (an untimed one stock drops). */
+void ly_recheck(void);

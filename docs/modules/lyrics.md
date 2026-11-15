@@ -22,12 +22,31 @@ It does not read the lyric deque, take its mutex or change the stock loaders and
 `np_lyrics` is a sensitive, non-slidable `scroll_view` at (28, 44, 264, 244) in
 `view_lyrics`. It clips its children. `ly_start` creates 20 reusable labels and a
 measurement label, then hides `view_lrc` with both `visible=false` and
-`sensitive=false`. Stock's no-lyrics message stays stock's. Missing widgets or failed
-label creation leave the stock list available.
+`sensitive=false`. Missing widgets or failed
+label creation leave the stock list available. Plain lyrics (below) are the one case where
+the payload reads a lyrics file and hides the message.
 
 There is no additional hook: `np_start` calls `ly_start`, the 500 ms `np_work`
 tick calls `ly_tick`, and `np_stop` calls `ly_stop`. A row signature (count,
 first and last handles and times) detects replacement lyrics; at most 400 rows are read.
+
+## Plain lyrics
+
+Stock's `.lrc` reader keeps only timed lines: an untimed `.lrc` (LRCLIB's plain lyrics saved by
+[Find Cover & Lyrics](onlineart.md)) gives no `scroll_lrc` rows and stock shows "No lyrics" (device
+finding 2026-11-15). While stock has no rows, the tick reads the playing track's `.lrc` (else `.LRC`;
+the file name with its extension replaced, Find Cover & Lyrics' rule) once per track: `access`, then at
+most 48 KB on the UI thread (`ly_plain_load`). `ly_plain_parse` drops header tags (`[ar:...]`) with their
+line, keeps brackets without a tag (`[Chorus]`, `[Verse 1: X]`), trims spaces, keeps one empty line between
+verses and cuts a line under `LY_BUF` bytes at a character boundary. A file with any time tag is left to
+stock. At most 400 lines.
+
+The lines use the same pool, layout, faces and edge fade, with no current line: every line is at full
+opacity, the first starts at the anchor, a drag scrolls freely and stays where it is left (no 3-second
+return), a tap seeks nothing, and there are no intro dots. `label_lyricmsg` is hidden and insensitive while
+they show and given back as stock left it. Stock rows always win: when they appear the plain lines go.
+`ly_recheck` (called by Find Cover & Lyrics after a save) makes the next tick read the file again; the
+text is freed on a track change, when stock rows appear and at `ly_stop`.
 
 ## Layout and appearance
 
@@ -93,7 +112,8 @@ Destroy removes timers and ignores stray events.
 
 The emulation tests cover assets and pins, lifecycle failures, line following, font selection,
 wrapping, spring and opacity models, drag and seek gestures, intro timing, pause/resume,
-song changes and instruction cost. They verify unchanged hooks and stock widget names.
+song changes, instruction cost and plain lyrics (`plain_tests`: parsing, display, no seek or return,
+stock rows winning, track changes, the message, freeing). They verify unchanged hooks and stock widget names.
 Asset checks include scrim alpha, dot shape, font coverage and contrast.
 
 Device checks remain necessary for actual AWTK wrapping, font loading and baseline placement,

@@ -976,7 +976,87 @@ def dots_tests(ctx):
     expect(sum(c[0] in ('widget_move', 'widget_resize', 'widget_set_text_utf8', 'widget_use_style') for c in m.calls) == 0 and sum(c[0] == 'widget_set_opacity' for c in m.calls) <= 4, 'it only changes the three dots\' opacity (and a line\'s when it fades)')
 
 
-SECTIONS = [asset_tests, start_tests, follow_tests, dots_tests, face_tests, touch_tests, wrap_tests, cost_tests]
+TRACK, LRC = '/mnt/mmc/m/Song.flac', '/mnt/mmc/m/Song.lrc'
+PLAIN = b'\xef\xbb\xbf[ar:Someone]\n[ti:Song]\r\n\r\nFirst plain line\r\n  Second plain line  \n\n\n[Chorus]\nAfter the gap\n\n'
+
+
+def plain_machine(text=PLAIN, path=LRC, track=TRACK, msg_visible=True):
+    """No stock rows (stock drops an untimed .lrc), the track playing, its .lrc on the card."""
+    m = LyMachine([])
+    if track is not None:
+        m.setword(pod.DATA['PLAY_QUEUE'][0], m.new_deque([m.record(path=track)])); m.play_pos = 0
+    if text is not None: m.fs[path] = text
+    if not msg_visible: m.props[(m.msg, 'visible')] = 0
+    m.init(); m.tick(count=20000000)
+    return m
+
+
+def plain_tests(ctx):
+    """An untimed .lrc (stock shows "No lyrics"): our lines from the file, all bright, free scrolling, no seek, no return to a line."""
+    expect = ctx.expect
+    # the parser alone: headers dropped with their line, [Chorus] kept, spaces trimmed, one blank between verses, a BOM skipped; a time tag anywhere: 0
+    mm = LyMachine([]); mm.init()
+    def parse(data):
+        buf = mm.alloc(len(data) + 1); mm.u.mem_write(buf, data + b'\0'); off = mm.alloc(4 * 64)
+        n = mm.call(PSYMS['ly_plain_parse'], a0=buf, a1=len(data), a2=off, a3=64, count=4000000)
+        return [mm.read_cstr(buf + mm.word(off + 4 * k)) for k in range(n)]
+    got = parse(PLAIN)
+    expect(got == ['First plain line', 'Second plain line', '', '[Chorus]', 'After the gap'], f'the plain lines ({got})')
+    expect(parse(b'[00:12.50]Timed line\nPlain line\n') == [] and parse(b'Plain\n[01:02]x') == [], 'a time tag anywhere: none (the file is stock\'s)')
+    expect(parse(b'[Verse 1: X]\n') == ['[Verse 1: X]'] and parse(b'\n\n') == [], 'a bracket with a space before its colon is text; blank lines alone are nothing')
+    long = ('é' * 200).encode()
+    cut = parse(long)
+    expect(len(cut) == 1 and len(cut[0].encode('latin-1')) == 254, f'a long line is cut under {O["LY_BUF"]} bytes at a character boundary')
+
+    # the page shows them: every line at full opacity (less the edge fade), the first at the anchor; label_lyricmsg hidden and insensitive
+    m = plain_machine()
+    s = m.shown()
+    expect(s.get('First plain line', (0,))[0] == ANCHOR and s['First plain line'][1] == 255 and s['Second plain line'][1] == fade(255, ANCHOR + PITCH, 1),
+           f'the plain lines show from the anchor, all bright ({s})')
+    expect(m.props.get((m.msg, 'visible')) == 0 and m.props.get((m.msg, 'sensitive')) == 0, '"No lyrics" is hidden and insensitive while they show')
+    expect(not m.dtimers() and all(m.props.get((h, 'visible')) == 0 for h in m.dots()), 'no intro dots')
+    opens = lambda: [c for c in m.calls if c[0] == 'open']
+    m.calls = []; m.at(30); m.at(60)
+    expect(not opens() and m.shown() == s, 'later ticks read nothing again and nothing follows the song')
+    # a tap seeks nothing; a drag scrolls and stays where it was left
+    m.down(50, ANCHOR + 10); m.up(50, ANCHOR + 10)
+    expect(m.seeks == [], 'a tap on a plain line seeks nothing')
+    m.down(100, 150); m.move(100, 130); m.move(100, 80); m.up(100, 80)
+    y = m.shown()['Second plain line'][0]
+    expect(y < ANCHOR + PITCH and m.shown()['Second plain line'][1] > 0, f'a drag scrolls the lines ({y})')
+    m.clock += 4000; m.tick(count=8000000); m.frame(10000)
+    expect(m.shown()['Second plain line'][0] == y, 'and they stay where they were left (no return after 3 s)')
+
+    # stock rows come (a timed .lrc, online lyrics): theirs win, "No lyrics" is given back as it was
+    m.calls = []; m.set_lines(SONG); m.play = 0; m.tick(count=8000000)
+    s = m.shown()
+    expect('First plain line' not in s and is_cur(s, 'Line zero'), f'stock rows replace the plain lines ({list(s)})')
+    expect(m.props.get((m.msg, 'visible')) == 1 and m.props.get((m.msg, 'sensitive')) == 1 and any(c[0] == 'free' for c in m.calls), '"No lyrics" is given back and the text freed')
+    m = plain_machine(msg_visible=False); m.set_lines(SONG); m.tick(count=8000000)
+    expect(m.props.get((m.msg, 'visible')) == 0, 'a message that was hidden stays hidden')
+
+    # another track: its own file, or none
+    m = plain_machine()
+    m.setword(pod.DATA['PLAY_QUEUE'][0], m.new_deque([m.record(path='/mnt/mmc/m/Other.mp3')])); m.calls = []; m.tick(count=8000000)
+    expect(not m.shown() and m.props.get((m.msg, 'visible')) == 1, 'a track with no .lrc: no lines, "No lyrics" back')
+    m.fs['/mnt/mmc/m/Other.LRC'] = b'Upper case file\n'; m.tick(count=8000000)
+    expect(not m.shown(), 'a file that appears later is not looked for every tick')
+    m.call(PSYMS['ly_recheck']); m.tick(count=20000000)
+    expect('Upper case file' in m.shown(), 'after a save (ly_recheck) it is read: .LRC as well as .lrc')
+
+    # not shown: a timed file stock dropped, no file, nothing playing; "No lyrics" untouched
+    for mk, what in ((lambda: plain_machine(b'[00:01.00]Timed\n'), 'a timed file'), (lambda: plain_machine(None), 'no file'),
+                     (lambda: plain_machine(track=None), 'nothing playing'), (lambda: plain_machine(b''), 'an empty file')):
+        m = mk()
+        expect(not m.shown() and not any(c[1] == m.msg for c in m.calls if c[0] in ('widget_set_visible', 'widget_set_sensitive')), f'{what}: nothing of ours, "No lyrics" is stock\'s')
+    m = plain_machine(None); expect(not [c for c in m.calls if c[0] == 'open'], 'no file: only access is asked, nothing opened')
+
+    # the page goes: the text is freed
+    m = plain_machine(); m.calls = []; m.call(PSYMS['np_on_destroy'], a0=WIN, a1=0)
+    expect(any(c[0] == 'free' and c[1] for c in m.calls), 'destroy frees the plain text')
+
+
+SECTIONS = [asset_tests, start_tests, follow_tests, dots_tests, face_tests, touch_tests, wrap_tests, cost_tests, plain_tests]
 
 
 def run(ctx):
