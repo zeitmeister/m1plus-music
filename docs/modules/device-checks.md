@@ -14,6 +14,7 @@ in [history](../history.md); feature modules retain their detailed edge cases.
 | UI-02 | Status bar in 12/24 h mode with wireless icons; captions fit; settings slides, pull-down and stock theme behave correctly |
 | UI-03 | Pull-down over the main menu: pull down over the first row slowly and fast, default and custom order; rows stay behind the dialog and after it closes. Lock/unlock with a custom order shows no default-order frame. Main Menu arrows and switches work; the menu scrolls |
 | INPUT-01 | Tap, slow drag, flick, drag out-and-back, abort and catch a coasting list; scrolling must not open/play a row |
+| WIFI-01 | Wi-Fi Transfer while a track plays: playback continues, the address shows, uploads land; no dropouts during large uploads (also hi-res); Back stops the server. [Details](wifitransfer.md) |
 | CAP-01 | Confirm/cancel a screenshot, leave the page, check indicator and captured colours; test missing/full card |
 
 ## Library and playback

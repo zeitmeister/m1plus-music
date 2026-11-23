@@ -18,6 +18,7 @@ for commands, [UI](ui.md) for layout/assets, and [history](history.md) for recor
 | [Home and boot guard](modules/home-guard.md) | Startup marker, grid entry, window stack and fallback |
 | [Settings](modules/settings.md) | Settings pages and persisted choices |
 | [Updater version compare](modules/version.md) | Why the official V2.1 package installs over the mod |
+| [Wi-Fi Transfer](modules/wifitransfer.md) | The stock web upload page without stopping playback |
 | [Safety](modules/safety.md) | Allowed entry points and required invariants |
 | [Validation](modules/validation.md) | Test boundaries and what they prove |
 | [q2-pod comparison](modules/q2pod.md) | Corresponding mechanisms and platform differences |

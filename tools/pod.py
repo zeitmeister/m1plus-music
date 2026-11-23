@@ -587,6 +587,17 @@ UPDATE_PINS = (   # (address, stock word, what it proves)
     (0x74773c, 0x312e3256, 'the literal "V2.1"'), (0x747738, 0x0000006e, 'the end of "about_version": "n", NUL, padding'),
     (0x74772c, 0x756f6261, 'the string "about_version" ("abou"): the compare\'s new operand, a text no package tag equals'),
 )
+# Wi-Fi Transfer keeps playing (docs/modules/wifitransfer.md): systemset_wifitransport_page_init (0x4b1664) calls stop_player (0x4e08c4) before switch_wifitransport(1) starts thttpd.
+# The jalr becomes a nop (its delay slot is already a nop; the gp reload after it stays), so the server starts with playback untouched. Not reachable at boot (a navigator page init).
+WIFITS_SITE, WIFITS_STOCK, WIFITS_NEW = 0x4b1720, 0x0320f809, 0x00000000
+WIFITS_PINS = (   # (address, stock word, what it proves)
+    (0x4b1664, 0x3c1c0055, 'systemset_wifitransport_page_init prologue'), (0x4b1668, 0x279c286c, 'systemset_wifitransport_page_init prologue'),
+    (0x4b166c, 0x0399e021, 'systemset_wifitransport_page_init prologue'),
+    (0x4b1718, 0x8fbc0010, 'wifitransport init: lw gp, 0x10(sp)'), (0x4b171c, 0x8f99a898, 'wifitransport init: lw t9, GOT stop_player'),
+    (WIFITS_SITE, WIFITS_STOCK, 'wifitransport init: jalr stop_player'), (0x4b1724, 0x00000000, 'wifitransport init: nop (the delay slot)'),
+    (0x4b1728, 0x8fbc0010, 'wifitransport init: lw gp, 0x10(sp)'), (0x4b172c, 0x8f99b0f4, 'wifitransport init: lw t9, GOT switch_wifitransport'),
+    (0x4b1730, 0x0320f809, 'wifitransport init: jalr switch_wifitransport'), (0x4b1734, 0x24040001, 'wifitransport init: li a0, 1 (the delay slot): the server on'),
+)
 PLAYLIST_IMPORT, PLAYLIST_EXPORT = 0x53dedc, 0x53dd34
 PLAYLIST_PINS = (   # (address, stock word, what it proves)
     (PLAYLIST_IMPORT, 0x3c1c004c, 'import click handler prologue'), (PLAYLIST_IMPORT + 4, 0x279c5ff4, 'import click handler prologue'),
@@ -1210,7 +1221,7 @@ def patch_demo(raw, payload, ps, demo_path):
     check(BASE <= target4 < BASE + len(payload), 'playing init entry symbol outside payload')
     hook(patched, PLAYING_INIT, PLAYING_INIT_PROLOGUE, target4, 'playing_page_init')
     patch_playmore(patched, ps, len(payload))
-    for a, old, what in PLAYLIST_PINS + SONGS_PINS + IPOD_PINS + PODCAST_PINS + SETTINGS_PINS + PINYIN_PINS + JPEG_PINS + COVER_PINS + TAPE_PINS + LYRICS_PINS + SCAN_PINS + QUERY_PINS + FONT_PINS + BATTERY_PINS + PICKER_PINS + FOLDER_PINS + UPDATE_PINS:   # stock code the Playlists and Songs pages call: checked, not written
+    for a, old, what in PLAYLIST_PINS + SONGS_PINS + IPOD_PINS + PODCAST_PINS + SETTINGS_PINS + PINYIN_PINS + JPEG_PINS + COVER_PINS + TAPE_PINS + LYRICS_PINS + SCAN_PINS + QUERY_PINS + FONT_PINS + BATTERY_PINS + PICKER_PINS + FOLDER_PINS + UPDATE_PINS + WIFITS_PINS:   # stock code the Playlists and Songs pages call: checked, not written
         got = struct.unpack_from('<I', patched, fileoff(patched, a))[0]
         check(got == old, f'{a:#x} ({what}): {got:#010x} != pinned {old:#010x}')
     target5 = ps['pc_id3_path']
@@ -1226,10 +1237,11 @@ def patch_demo(raw, payload, ps, demo_path):
     check(BASE <= target8 < BASE + len(payload), 'battery hook symbol outside payload')
     struct.pack_into('<I', patched, fileoff(patched, BATTERY_SITE), jal(target8, BATTERY_SITE))   # (the pins above checked the site's word, its delay slot and its neighbours)
     struct.pack_into('<I', patched, fileoff(patched, UPDATE_SITE), UPDATE_NEW)   # (the pins above checked the site's word and its neighbours)
+    struct.pack_into('<I', patched, fileoff(patched, WIFITS_SITE), WIFITS_NEW)   # (likewise)
     check(dynsym(demo_path).get('playsong_id3info') == 0xa0d88c, 'playsong_id3info moved')
     edits = patch_rows(patched, ps)
     # no row edit may touch a PIC prologue (the hooks are the only ones) or a hook site
-    check(all(not any(h <= int(a, 16) < h + 12 for h in (HOME_CLICK, HOME_INIT, PLAYING_INIT, PLAYMORE_INIT, QUERY_DB, QUERY_SORT)) and not ID3_SITE <= int(a, 16) < ID3_SITE + 4 and not SCAN_SITE <= int(a, 16) < SCAN_SITE + 4 and not BATTERY_SITE <= int(a, 16) < BATTERY_SITE + 4
+    check(all(not any(h <= int(a, 16) < h + 12 for h in (HOME_CLICK, HOME_INIT, PLAYING_INIT, PLAYMORE_INIT, QUERY_DB, QUERY_SORT)) and not ID3_SITE <= int(a, 16) < ID3_SITE + 4 and not SCAN_SITE <= int(a, 16) < SCAN_SITE + 4 and not BATTERY_SITE <= int(a, 16) < BATTERY_SITE + 4 and int(a, 16) != WIFITS_SITE
               for a, *_ in edits), 'row edit on a hook')
     check(all(not (SCROLL_SLOT <= int(a, 16) < SCROLL_SLOT + 4 or a in {hex(p[0]) for p in SCROLL_PINS}) for a, *_ in edits),
           'row edit on a list gesture word')
