@@ -222,15 +222,16 @@ def about_tests(ctx):
     expect(rows_with_value_fit, 'the value takes the room its text needs and the row\'s label gets the rest (value_fit)')
 
 
-def settings_machine(language=None, **state):
-    """The Settings page opened from the menu's row; state: flag bytes / words written into demo's data before it opens."""
+def settings_machine(language=None, files=None, **state):
+    """The Settings page opened from the menu's row; state: flag bytes / words written into demo's data before it opens; files: what open() finds (path -> bytes)."""
     state = {'WIFI_FLAG': 0, 'BT_FLAG': 0, 'EQ_FLAG': 0, **state}   # (demo's data starts with Wi-Fi on)
     P = pod_pages
     S = P.SETTINGS_PAGE
     m = Machine()
     names = ['btn_return', 'btn_backtoplayer'] + [f'pod_row{i}' for i in range(len(S.rows))] + [f'pod_value{i}' for i, r in enumerate(S.rows) if P.row_kind(r) == 'value']
-    names += [f'pod_label{i}' for i in range(len(S.rows))] + [f'pod_switch{i}' for i, r in enumerate(S.rows) if P.row_kind(r) == 'switch']
+    names += [f'pod_label{i}' for i in range(len(S.rows))] + [f'pod_switch{i}' for i, r in enumerate(S.rows) if P.row_kind(r) == 'switch'] + ['pod_note0_t']
     m.widgets = {n: 0x30000000 + 0x100 * i for i, n in enumerate(names)}
+    m.fs.update(files or {})
     for key, v in [(k, v) for k, v in state.items() if k != 'mode']:
         addr = pod.DATA[key][0]
         if key == 'EQ_MODE': m.setword(addr, v)
@@ -275,7 +276,8 @@ def stock_tests(ctx):
         expect(value(settings_machine(mode=mode), 'Play Mode') == key, f'play mode {mode} reads {key}')
     expect(value(settings_machine(mode=9), 'Play Mode') == 'playmode_listplay', 'an unknown play mode reads as the first')
     expect(value(settings_machine(EQ_FLAG=1, EQ_MODE=12), 'EQ') == 'Off', 'a preset the name lookup refuses reads Off')
-    expect(not any(c[0] in ('write_int_config', 'mclSetPlayMode', 'open', 'write') for c in settings_machine().calls), 'opening the page reads state and writes nothing')
+    expect(not any(c[0] in ('write_int_config', 'mclSetPlayMode', 'write', 'switch_wifitransport') or (c[0] == 'open' and c[2] != 0) for c in settings_machine().calls),
+           'opening the page reads state and writes nothing (files opened read-only, the server neither started nor stopped)')
     # the value takes the room its text needs: the box is moved and resized, and the label gets the rest (patch/m1plus.c value_fit)
     m = settings_machine()
     vi = rows['Play Mode']
@@ -290,7 +292,47 @@ def stock_tests(ctx):
     expect(value(m, 'Wi-Fi') == 'On', 'back in front: Wi-Fi On, read again')
 
 
-SECTIONS = [layout_tests, stock_tests, about_tests]
+def wifits_tests(ctx):
+    """Settings > Wi-Fi Transfer (patch/wifits.c, docs/modules/wifitransfer.md "Background server"): stock's server started and stopped from a switch, its flag cleared, the address in the note."""
+    expect, P = ctx.expect, pod_pages
+    S = P.SETTINGS_PAGE
+    i = next(k for k, r in enumerate(S.rows) if r.label == 'Wi-Fi Transfer')
+    lay = S.layout
+    at = lay.index(S.rows[i])
+    expect(S.rows[i].action == P.ACT_WIFITS == 44 and P.row_kind(S.rows[i]) == 'switch' and lay[at - 1] is S.rows[0] and S.rows[0].label == 'Wi-Fi'
+           and isinstance(lay[at + 1], P.Note) and lay[at + 1].text == 'Add music from a browser' and not any(isinstance(x, P.Note) for x in lay[:at + 1]),
+           'the switch row follows Wi-Fi in its card, and its note is the page\'s first (pod_note0, the name patch/m1plus.c WIFITS_NOTE looks up)')
+    for loc in pod_i18n.LOCALES:
+        expect(all(pod_i18n.TEXT[k][pod_i18n.table_for(loc)] for k in ('Wi-Fi Transfer', 'Add music from a browser')), f'the row and note have a text in {loc}')
+    FLAG, PID, COMM = pod.DATA['WIFITS_FLAG'][0], '/run/thttpd.pid', '/proc/321/comm'
+
+    def sw(m): return [c[2] for c in m.calls if c[0] == 'image_base_set_image' and c[1] == m.widgets[f'pod_switch{i}']]
+
+    DESC = [('widget_set_tr_text', 'Add music from a browser'), ('widget_set_text_utf8', 'Add music from a browser')]   # the key (the harness echoes its text, as AWTK shows it)
+
+    def note(m): return [(c[0], c[2]) for c in m.calls if c[0] in ('widget_set_tr_text', 'widget_set_text_utf8') and c[1] == m.widgets.get('pod_note0_t')]
+
+    m = settings_machine()
+    expect('pod_note0_t' in m.widgets and sw(m) == ['sset_off'] and note(m) == DESC and not any(c[0] == 'switch_wifitransport' for c in m.calls),
+           f'no server: the switch off, the note its text, nothing started ({sw(m)}, {note(m)})')
+    m.net, m.ip = 1, b'192.168.1.23'
+    m.calls = []; m.click(f'pod_row{i}')
+    expect([c for c in m.calls if c[0] == 'switch_wifitransport'] == [('switch_wifitransport', 1)] and m.u.mem_read(FLAG, 1) == b'\x00',
+           'a tap starts stock\'s server and clears its flag again (standby and the pull-down as usual)')
+    expect(sw(m) == ['sset_on'] and note(m) == [('widget_set_text_utf8', 'http://192.168.1.23:8888')], f'the switch on, the note the address ({sw(m)}, {note(m)})')
+    m.calls = []; m.click(f'pod_row{i}')
+    expect([c for c in m.calls if c[0] == 'switch_wifitransport'] == [('switch_wifitransport', 0)] and sw(m) == ['sset_off'] and note(m) == DESC,
+           'a second tap stops it: the switch off, the note its text')
+    # the state is the process: a pid file whose /proc comm is thttpd
+    for files, on in (({PID: b'321\n', COMM: b'thttpd\n'}, 1), ({PID: b'321\n'}, 0), ({PID: b'321\n', COMM: b'sh\n'}, 0), ({PID: b'x1\n', COMM: b'thttpd\n'}, 0), ({}, 0)):
+        m = settings_machine(files=files)
+        expect(sw(m) == [('sset_on' if on else 'sset_off')], f'{sorted(files)} {files.get(COMM)!r}: the switch opens {"on" if on else "off"}')
+    m = settings_machine(files={PID: b'321\n', COMM: b'thttpd\n'})
+    expect(note(m) == DESC, 'running without a connection: the note keeps its text')
+
+
+
+SECTIONS = [layout_tests, stock_tests, about_tests, wifits_tests]
 
 
 def run(ctx):

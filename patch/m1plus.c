@@ -57,7 +57,8 @@ enum {
     ACT_VTHEME = 40,
     ACT_VTHSET = 41,
     ACT_CLEARCACHE = 42,
-    ACT_CCLIST = 43
+    ACT_CCLIST = 43,
+    ACT_WIFITS = 44
 };
 
 extern void shot_start(void); /* patch/shot.c: the Screenshot row: confirm, 5 s countdown, capture; or cancel */
@@ -272,8 +273,9 @@ static void *pod_fg[POD_PAGE_COUNT] __attribute__((section(".scratch")));
 struct swctx {
     int action;
     void *img;
+    void *note; /* Wi-Fi Transfer: the label of the note under it (pod_note0_t of the Settings page) */
 };
-static struct swctx sw_slot[8] __attribute__((section(".scratch")));
+static struct swctx sw_slot[9] __attribute__((section(".scratch")));
 
 static void switch_show(void *img, int on) {
     if (img) image_base_set_image(img, on ? "sset_on" : "sset_off");
@@ -284,6 +286,8 @@ static void switch_show(void *img, int on) {
  * (a single piece) at the end of the page, so nothing else changes with it. They are the page's last row and fifth note (pod_note4; tools/pod_pages.py HOMESET_PAGE, pinned by test). */
 static void *regen_row __attribute__((section(".scratch"))), *regen_note __attribute__((section(".scratch")));
 #define KB_EN_DIM 153 /* 60 %: Settings > Keyboards > English, always on and not switchable */
+#define WIFITS_NOTE \
+    "pod_note0_t" /* Settings: the label of the note under Wi-Fi Transfer, the page's first (tools/pod_pages.py SETTINGS_PAGE, pinned by test/pod/settings.py) */
 
 static void regen_show(void) {
     int on = dailymix_can_regen();
@@ -301,6 +305,7 @@ static int switch_state(int action) {
            : action == ACT_KB_ZH    ? kb_zh_setting()
            : action == ACT_PCSEARCH ? pcsearch_setting()
            : action == ACT_BATTPCT  ? battpct_setting()
+           : action == ACT_WIFITS   ? wifits_setting()
                                     : coverflow_landscape();
 }
 
@@ -315,8 +320,10 @@ static int on_switch(void *ctx, void *e) {
          : s->action == ACT_KB_ZH    ? kb_zh_toggle()
          : s->action == ACT_PCSEARCH ? pcsearch_toggle()
          : s->action == ACT_BATTPCT  ? battpct_toggle()
+         : s->action == ACT_WIFITS   ? wifits_toggle()
                                      : coverflow_landscape_toggle(); /* -1: not saved, unchanged */
     if (on >= 0) switch_show(s->img, on);
+    if (s->action == ACT_WIFITS && on >= 0) wifits_note(s->note, on);
     if (s->action == ACT_DAILY) regen_show();
     return RET_OK;
 }
@@ -331,10 +338,12 @@ static void bind_switch(void *win, unsigned i, const struct pod_row *row) {
             : row->action == ACT_KB_ZH    ? 5
             : row->action == ACT_PCSEARCH ? 6
             : row->action == ACT_BATTPCT  ? 7
+            : row->action == ACT_WIFITS   ? 8
                                           : 0;
     snprintf(name, sizeof name, "pod_switch%u", i);
     sw_slot[k].action = row->action;
     sw_slot[k].img = widget_lookup(win, name, 1);
+    sw_slot[k].note = row->action == ACT_WIFITS ? widget_lookup(win, WIFITS_NOTE, 1) : (void *)0;
     if (row->action == ACT_KB_EN) { /* English cannot be turned off: on, dimmed, and the row takes no tap */
         if (r) widget_set_opacity(r, KB_EN_DIM), widget_set_sensitive(r, 0);
         return;
@@ -460,9 +469,11 @@ static void page_refresh(void *win, const struct pod_page *page) {
         int kind = row_value(row);
         if (row->action == ACT_STARTUP || row->action == ACT_LANDSCAPE || row->action == ACT_SHELF ||
             row->action == ACT_DAILY || row->action == ACT_KB_EN || row->action == ACT_KB_ZH ||
-            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT) {
+            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT || row->action == ACT_WIFITS) {
+            int on = switch_state(row->action);
             snprintf(name, sizeof name, "pod_switch%d", i);
-            switch_show(widget_lookup(win, name, 1), switch_state(row->action));
+            switch_show(widget_lookup(win, name, 1), on);
+            if (row->action == ACT_WIFITS) wifits_note(widget_lookup(win, WIFITS_NOTE, 1), on);
         } else if (
             row->action ==
             ACT_CCLIST) { /* Cover Cache's No art / Missing: a value; the chevron and the tap only while there is a list to open */
@@ -552,7 +563,7 @@ static int open_page(int index, int as_home) {
         const struct pod_row *row = &page->rows[i];
         if (row->action == ACT_STARTUP || row->action == ACT_LANDSCAPE || row->action == ACT_SHELF ||
             row->action == ACT_DAILY || row->action == ACT_KB_EN || row->action == ACT_KB_ZH ||
-            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT)
+            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT || row->action == ACT_WIFITS)
             bind_switch(win, i, row), refresh = 1;
         else {
             if (row->action != ACT_INFO) pod_bind(win, row->name, on_row, row); /* an information row takes no tap */

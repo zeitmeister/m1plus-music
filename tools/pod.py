@@ -42,7 +42,7 @@ LD = os.path.join(LLD, 'ld.lld')
 
 # compiled in this order, linked with --gc-sections (docs/architecture.md)
 SOURCES = ['m1plus.c', 'common.c', 'menu.c', 'covercache.c', 'coverflow.c', 'albums.c', 'artists.c', 'shuffle.c', 'nowplaying.c', 'minibar.c', 'grid.c', 'recent.c', 'dailymix.c', 'homecover.c', 'covlist.c', 'setfiles.c', 'rows.c', 'shot.c', 'home.c', 'fontregion.c',
-           'scroll.c', 'playmore.c', 'playlists.c', 'azlist.c', 'songops.c', 'songs.c', 'albumpage.c', 'queuepage.c', 'ipod.c', 'ipod_cf.c', 'ipod_theme.c', 'ipod_render.c', 'pcmodel.c', 'pcfeed.c', 'pcjson.c', 'pcopml.c', 'pcpng.c', 'pccover.c', 'pcwrap.c', 'pcnotes.c', 'pcdetail.c', 'pcnet.c', 'podcasts.c', 'tape.c', 'vinyl.c', 'onlineart.c', 'keyboard.c', 'search.c', 'battery.c', 'lyrics.c', 'picker.c', 'folders.c', 'scrobble.c']
+           'scroll.c', 'playmore.c', 'playlists.c', 'azlist.c', 'songops.c', 'songs.c', 'albumpage.c', 'queuepage.c', 'ipod.c', 'ipod_cf.c', 'ipod_theme.c', 'ipod_render.c', 'pcmodel.c', 'pcfeed.c', 'pcjson.c', 'pcopml.c', 'pcpng.c', 'pccover.c', 'pcwrap.c', 'pcnotes.c', 'pcdetail.c', 'pcnet.c', 'podcasts.c', 'tape.c', 'vinyl.c', 'onlineart.c', 'keyboard.c', 'search.c', 'battery.c', 'lyrics.c', 'picker.c', 'folders.c', 'scrobble.c', 'wifits.c']
 
 FLAGS = ['--target=mipsel-linux-gnu', '-march=mips32r2', '-mabi=32', '-mfp64',
          '-mno-abicalls', '-fno-pic', '-G0', '-ffreestanding', '-fno-builtin',
@@ -348,6 +348,8 @@ FUNCTIONS.update({
     'getDiskMemoryInfo':       ('int', 'const char *, float *, float *', 0x5b30e0),
     'networkGetConnectStatus': ('int', 'void', 0x5d7cac),
     'networkGetIPAddr':        ('int', 'int, char *', 0x5d753c),
+    # Settings > Wi-Fi > Wi-Fi Transfer (patch/wifits.c, docs/modules/wifitransfer.md "Background server"): 1 starts thttpd and sets wifitransport_flag, 0 kills it and clears the flag (WIFITS_PINS)
+    'switch_wifitransport':    ('int', 'int', 0x5075e4),
 })
 SETTINGS_PINS = (   # (address, stock word, what it proves)
     # the stock pages: each is a plain navigator_to of the name (the string load is the word before the call's delay slot or the shared call), nothing else set first
@@ -597,6 +599,13 @@ WIFITS_PINS = (   # (address, stock word, what it proves)
     (WIFITS_SITE, WIFITS_STOCK, 'wifitransport init: jalr stop_player'), (0x4b1724, 0x00000000, 'wifitransport init: nop (the delay slot)'),
     (0x4b1728, 0x8fbc0010, 'wifitransport init: lw gp, 0x10(sp)'), (0x4b172c, 0x8f99b0f4, 'wifitransport init: lw t9, GOT switch_wifitransport'),
     (0x4b1730, 0x0320f809, 'wifitransport init: jalr switch_wifitransport'), (0x4b1734, 0x24040001, 'wifitransport init: li a0, 1 (the delay slot): the server on'),
+    # switch_wifitransport itself, which the Settings switch calls (patch/wifits.c): a0 != 0 runs thttpd and stores 1 in the flag, 0 runs killall and stores 0
+    (0x5075e4, 0x3c1c0050, 'switch_wifitransport prologue'), (0x5075e8, 0x279cc8ec, 'switch_wifitransport prologue'), (0x5075ec, 0x0399e021, 'switch_wifitransport prologue'),
+    (0x507600, 0x1080000c, 'switch_wifitransport: beqz a0: 0 goes to the stop'), (0x507604, 0x8f90b340, 'switch_wifitransport: lw s0, GOT wifitransport_flag'),
+    (0x507610, 0x0320f809, 'switch_wifitransport: jalr toolsSystemd'), (0x507614, 0x2484e9c4, 'switch_wifitransport: a0 = "thttpd -C /etc/thttpd.conf"'),
+    (0x507618, 0x24020001, 'switch_wifitransport: li v0, 1'), (0x50761c, 0xa2020000, 'switch_wifitransport: sb v0, (s0): the flag set'),
+    (0x50763c, 0x0320f809, 'switch_wifitransport: jalr system'), (0x507640, 0x2484e9e0, 'switch_wifitransport: a0 = "killall -9 thttpd"'),
+    (0x507670, 0xa2000000, 'switch_wifitransport: sb zero, (s0) (the delay slot): the flag cleared'),
 )
 PLAYLIST_IMPORT, PLAYLIST_EXPORT = 0x53dedc, 0x53dd34
 PLAYLIST_PINS = (   # (address, stock word, what it proves)
@@ -688,6 +697,8 @@ DATA = {
     'POWER_EXT':          (0xa059f8, None),
     'POWER_USBSTATE':     (0xa059f4, None),
     'POWER_FLAG':         (0xa05aa8, None),
+    # Wi-Fi Transfer (patch/wifits.c): the byte switch_wifitransport sets; while set stock blocks standby and the pull-down swipe, so the background server clears it (WIFITS_PINS)
+    'WIFITS_FLAG':        (0xa05abc, 'wifitransport_flag'),
     'USBDAC_CHARGEFLAG':  (0x97cae8, 'usbdac_chargeflag'),
     # Podcasts (patch/pcmodel.c): the stock speed mode, 0..3 (see the PODCAST_PINS note)
     'PLAYSPEED_MODE':     (0xa05acc, 'playspeed_mode'),

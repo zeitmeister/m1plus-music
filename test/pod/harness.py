@@ -775,6 +775,10 @@ class Machine:
             ret = getattr(self, 'net', 0)
         elif name == 'networkGetIPAddr':
             self.calls.append(('networkGetIPAddr', a0)); self.u.mem_write(a1, getattr(self, 'ip', b'') + b'\0'); ret = 0
+        elif name == 'switch_wifitransport':   # stock: 1 starts thttpd and sets wifitransport_flag, 0 kills it and clears the flag (the process: a pid file and its /proc comm in self.fs)
+            self.calls.append(('switch_wifitransport', a0)); self.u.mem_write(0xa05abc, b'\x01' if a0 else b'\x00'); ret = 1
+            if a0: self.fs['/run/thttpd.pid'] = b'321\n'; self.fs['/proc/321/comm'] = b'thttpd\n'
+            else: self.fs.pop('/proc/321/comm', None)   # killall -9 leaves the pid file
         elif name == 'get_equalizer_preset_name':
             ret = 0 if a0 >= 12 else 1
             if ret: self.u.mem_write(a1, ('eq_' + str(a0)).encode() + b'\0')

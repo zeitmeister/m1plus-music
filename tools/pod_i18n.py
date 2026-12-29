@@ -356,6 +356,12 @@ TEXT = dict([
     _t('The exact charge beside the battery icon', '电池图标旁显示精确电量', '電池圖示旁顯示精確電量', 'バッテリーアイコンの横に正確な残量を表示', '배터리 아이콘 옆에 정확한 잔량 표시',
        'La charge exacte à côté de l’icône', 'Der genaue Ladestand neben dem Symbol', 'La carga exacta junto al icono', 'La carica esatta accanto all’icona',
        'ระดับแบตที่แน่นอนข้างไอคอน', 'Dokładny poziom obok ikony', 'Точный заряд рядом со значком', 'Точний заряд поруч зі значком'),
+    # Wi-Fi Transfer in the background (patch/wifits.c, docs/modules/wifitransfer.md): the Settings row under Wi-Fi and its note (the address replaces it while the server runs)
+    _t('Wi-Fi Transfer', 'Wi-Fi 传歌', 'Wi-Fi 傳歌', 'Wi-Fi 転送', 'Wi-Fi 전송', 'Transfert Wi-Fi', 'WLAN-Übertragung',
+       'Transferencia Wi-Fi', 'Trasferimento Wi-Fi', 'โอนไฟล์ผ่าน Wi-Fi', 'Przesyłanie Wi-Fi', 'Передача по Wi-Fi', 'Передача по Wi-Fi'),
+    _t('Add music from a browser', '用浏览器添加音乐', '用瀏覽器加入音樂', 'ブラウザから音楽を追加', '브라우저에서 음악 추가', 'Ajouter de la musique depuis un navigateur',
+       'Musik über einen Browser hinzufügen', 'Añade música desde un navegador', 'Aggiungi musica da un browser', 'เพิ่มเพลงจากเบราว์เซอร์', 'Dodaj muzykę z przeglądarki',
+       'Добавляйте музыку через браузер', 'Додавайте музику через браузер'),
     _t('Searching…','正在搜索…', '正在搜尋…', '検索中…', '검색 중…', 'Recherche…', 'Suche läuft…',
        'Buscando…', 'Ricerca in corso…', 'กำลังค้นหา…', 'Szukanie…', 'Поиск…', 'Пошук…'),
     _t('Loading…', '正在加载…', '正在載入…', '読み込み中…', '불러오는 중…', 'Chargement…', 'Wird geladen…',

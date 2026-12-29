@@ -164,6 +164,10 @@ extern int pcsearch_toggle(void); /* flip it, saved atomically; the new state, o
 extern int
 battpct_setting(void); /* patch/battery.c: Settings > Home Screen > Battery Percentage: 1 on, 0 off (the default) */
 extern int battpct_toggle(void); /* flip it, saved atomically; the new state, or -1 when it could not be saved */
+extern int wifits_setting(void); /* patch/wifits.c: Settings > Wi-Fi Transfer: 1 while stock's thttpd runs */
+extern int wifits_toggle(void); /* start or stop it; the new state */
+extern void wifits_note(void *note,
+                        int on); /* the note under the switch: the address while on and connected, else its text */
 
 /* patch/m1plus.c (stages with the home feature) */
 extern int m1plus_open_entry(void);

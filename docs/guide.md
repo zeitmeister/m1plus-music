@@ -46,6 +46,7 @@ Use **Home Screen → Extras** to hide items from Extras. Settings stays accessi
 | Page | Options |
 |---|---|
 | Wi-Fi / Bluetooth | Stock connection pages; values show On/Off |
+| Wi-Fi Transfer | Upload music from a browser on the same network while you keep listening and browsing: switch it on and open the address shown under it. Off after a restart; anyone on the network can add or delete files while it is on |
 | Home Screen | Recent Albums, Daily Mix, menu items and Battery Percentage (off by default); Regenerate Daily Mix takes effect next Home visit |
 | Library | Update Library, Album Order (Artist/Album, for Albums and Cover Flow), Rebuild Covers and landscape Cover Flow |
 | Now Playing | Cassette Theme: Normal, Chrome or Metal; applies next time Cassette Mode opens |
