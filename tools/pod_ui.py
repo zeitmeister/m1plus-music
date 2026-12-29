@@ -1362,36 +1362,37 @@ def build_onlineart_page(page):
 
 
 
-# The Soulseek page (patch/soulseek.c, docs/modules/soulseek.md "The page"): the navbar, the search button (or a two-line header in its place), the line, a list with ONE content view the payload
-# paints, the empty list's two texts and two pills. Every y is a window y; SK_* are patch/soulseek.h's.
-SK = {k: int(v, 0) for k, v in re.findall(r'^#define (SK_\w+) (\d+)\b', open(os.path.join(paths.ROOT, 'patch', 'soulseek.h')).read(), re.M)}
+# The row-list pages: Soulseek (patch/soulseek.c) and Fix Artists (patch/fixartist.c): the navbar, a search button (or a two-line header in its place), the line, a list with ONE content view
+# that patch/rowlist.c paints, the empty list's two texts and two pills. Every y is a window y; RL_* are patch/rowlist.h's; the widget names start with the page's prefix.
+RL = {k: int(v, 0) for k, v in re.findall(r'^#define (RL_\w+) (\d+)\b', open(os.path.join(paths.ROOT, 'patch', 'rowlist.h')).read(), re.M)}
 
 
-def build_soulseek_page(page):
+def build_rowlist_page(page):
+    x = page.kind
     root = Widget('window', 0, 0, 0, 0, [('name', page.name)])
     styled(root, ('normal', 'disable', 'focused'), 'bg_color', '#000000')
     root.children.append(navbar(page.title))
-    root.children.append(_oa_label('sk_head', 16, 50, SCREEN_W - 32, 22, 17, '#FFFFFF', 'left'))
-    root.children.append(_oa_label('sk_sub', 16, 70, SCREEN_W - 32, 18, 13, '#8E8E93', 'left'))
-    field = Widget('button', 12, 50, SCREEN_W - 24, 36, [('name', 'sk_field'), ('enable', 'true'), ('text', '')])
+    root.children.append(_oa_label(x + '_head', 16, 50, SCREEN_W - 32, 22, 17, '#FFFFFF', 'left'))
+    root.children.append(_oa_label(x + '_sub', 16, 70, SCREEN_W - 32, 18, 13, '#8E8E93', 'left'))
+    field = Widget('button', 12, 50, SCREEN_W - 24, 36, [('name', x + '_field'), ('enable', 'true'), ('text', '')])
     for st in STATES:
         styled(field, (st,), 'bg_color', PS.PRESS_RGB if st == 'pressed' else PS.FIELD_RGB)
         for k, v in (('text_color', PS.FIELD_INK), ('font_size', str(PS.FIELD_PX)), ('border_width', '0'), ('border_color', '#00000000'), ('round_radius', str(PS.SE_FIELD_R))): styled(field, (st,), k, v)
     root.children.append(field)
-    sep = Widget('view', 0, PS.SE_SEP_Y, SCREEN_W, 1, [('name', 'sk_sep'), ('sensitive', 'false')])
+    sep = Widget('view', 0, PS.SE_SEP_Y, SCREEN_W, 1, [('name', x + '_sep'), ('sensitive', 'false')])
     styled(sep, STATES, 'bg_color', PS.SEP_RGB)
     root.children.append(sep)
     lv = stock_list([], True, top=PS.SE_LIST_Y)
-    lv.set('name', 'sk_listview')
-    lv.children[0].set('name', 'sk_scrollview')
-    view = Widget('view', 0, 0, SCREEN_W, PS.SE_LIST_H, [('name', 'sk_view')])
+    lv.set('name', x + '_listview')
+    lv.children[0].set('name', x + '_scrollview')
+    view = Widget('view', 0, 0, SCREEN_W, PS.SE_LIST_H, [('name', x + '_view')])
     styled(view, ('normal',), 'bg_color', '#000000')
     lv.children[0].children.append(view)
     root.children.append(lv)
-    root.children.append(_oa_label('sk_status', 16, 220, SCREEN_W - 32, 26, 18, '#FFFFFF'))
-    root.children.append(_oa_label('sk_hint', 30, 250, SCREEN_W - 60, 44, 14, '#8E8E93', valign='top'))
-    root.children.append(_oa_pill('sk_pill0', 16, SK['SK_PILL_Y'], SK['SK_PILL_W'], SK['SK_PILL_H']))
-    root.children.append(_oa_pill('sk_pill1', SCREEN_W - 16 - SK['SK_PILL_W'], SK['SK_PILL_Y'], SK['SK_PILL_W'], SK['SK_PILL_H']))
+    root.children.append(_oa_label(x + '_status', 16, 220, SCREEN_W - 32, 26, 18, '#FFFFFF'))
+    root.children.append(_oa_label(x + '_hint', 30, 250, SCREEN_W - 60, 44, 14, '#8E8E93', valign='top'))
+    root.children.append(_oa_pill(x + '_pill0', 16, RL['RL_PILL_Y'], RL['RL_PILL_W'], RL['RL_PILL_H']))
+    root.children.append(_oa_pill(x + '_pill1', SCREEN_W - 16 - RL['RL_PILL_W'], RL['RL_PILL_Y'], RL['RL_PILL_W'], RL['RL_PILL_H']))
     for name, px, colour in (('label_row_title', LIST_TITLE_PX, PS.TITLE_RGB), ('label_row_sub', 15, PS.SUB_RGB)):   # text styles only, never shown
         lab = hidden(label(name, 0, 0, 10, 10, '', px, colour, 'left'))
         styled(lab, ('normal',), 'text_align_v', 'middle')
@@ -1878,8 +1879,8 @@ def build_page(page):
         return build_tape_page(page)
     if page.kind == 'vinyl':
         return build_vinyl_page(page)
-    if page.kind == 'soulseek':
-        return build_soulseek_page(page)
+    if page.kind in ('sk', 'fa'):
+        return build_rowlist_page(page)
     if page.kind == 'onlineart':
         return build_onlineart_page(page)
     if page.kind == 'cover':

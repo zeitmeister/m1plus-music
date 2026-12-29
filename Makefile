@@ -4,11 +4,11 @@ RUN = $(UV) run --locked python -I
 BUILD ?= latest
 VOLUME ?= /Volumes/Music
 CLANG_FORMAT ?= $(if $(LLVM_BIN),$(LLVM_BIN)/clang-format,$(or $(wildcard /opt/homebrew/opt/llvm/bin/clang-format),clang-format))
-C_SOURCES := $(shell git ls-files 'patch/*.c' 'patch/*.h' 'soulseek/*.c' 'soulseek/*.h')
+C_SOURCES := $(shell git ls-files 'patch/*.c' 'patch/*.h' 'soulseek/*.c' 'soulseek/*.h' 'tagfix/*.c')
 SLSK_CFLAGS = -std=gnu11 -O2 -g -Wall -Wextra -Wshadow
 SLSK_ENGINE = soulseek/slsk.c soulseek/inflate.c soulseek/tags.c soulseek/sort.c
 
-.PHONY: soulseek soulseek-test help setup doctor test dev preview flash lastfm check accept publish clean format format-check lint
+.PHONY: soulseek soulseek-test tagfix-test help setup doctor test dev preview flash lastfm check accept publish clean format format-check lint
 help:
 	@echo 'make setup                  Sync the uv environment (Python 3.15)'
 	@echo 'make doctor                 Check inputs, toolchain and native emulator'
@@ -18,6 +18,7 @@ help:
 	@echo 'make flash [BUILD=latest]   Copy the tested dev package to the card'
 	@echo 'make lastfm [OFF=1]         Sign the card in to Last.fm (scrobbling), or out'
 	@echo 'make soulseek                Build the Soulseek test client for this PC (work/soulseek/slsk)'
+	@echo 'make tagfix-test             Test the Fix Artists program, with sanitizers'
 	@echo 'make soulseek-test           Test it against a fake server, with sanitizers'
 	@echo 'make check                  Full release + restore integration check'
 	@echo 'make accept                 Integration-only golden acceptance'
@@ -59,6 +60,11 @@ soulseek:
 	mkdir -p work/soulseek
 	$(CC) $(SLSK_CFLAGS) -o work/soulseek/slsk $(SLSK_ENGINE) soulseek/main.c
 SLSK_ASAN = $(CC) $(SLSK_CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all
+tagfix-test:
+	mkdir -p work/tagfix
+	$(SLSK_ASAN) -o work/tagfix/tagfix-asan tagfix/tagfix.c
+	$(RUN) test/tagfix.py work/tagfix/tagfix-asan
+
 soulseek-test:
 	mkdir -p work/soulseek
 	$(SLSK_ASAN) -o work/soulseek/slsk-asan $(SLSK_ENGINE) soulseek/main.c

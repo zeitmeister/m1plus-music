@@ -74,6 +74,7 @@ ACT_VTHEME = 40   # value row (Settings > Now Playing > Vinyl Mode): the plinth 
 ACT_VTHSET = 41   # picker row (Base): choose the theme (arg = its index in vinyl_art.THEME_NAMES); a check shows on the chosen row (patch/vinyl.c vinyl_theme_set)
 ACT_WIFITS = 44  # switch row (Settings, under Wi-Fi): Wi-Fi Transfer, stock's web upload server kept running in the background; not saved, off after a restart (patch/wifits.c wifits_toggle)
 ACT_SOULSEEK = 45  # open the Soulseek page: search and download music (patch/soulseek.c soulseek_open)
+ACT_FIXART = 46  # open Fix Artists: one artist name for all songs of an album (patch/fixartist.c fixart_open)
 _ACTS = [v for k, v in globals().items() if k.startswith('ACT_')]
 assert len(set(_ACTS)) == len(_ACTS), 'two ACT_* share an id (patch/m1plus.c mirrors them)'
 SWITCH_ACTIONS = (ACT_STARTUP, ACT_LANDSCAPE, ACT_SHELF, ACT_DAILY, ACT_KB_EN, ACT_KB_ZH, ACT_PCSEARCH, ACT_BATTPCT, ACT_WIFITS)
@@ -348,6 +349,7 @@ DEVELOPER_PAGE = Page('m1plus_developer', 'm1plus_developer_page', 'Developer', 
     Note('Off: the device starts on Shanling Home'),
     Hdr('Tools'),
     Row('Screenshot', ACT_SHOT),
+    Row('Fix Artists', ACT_FIXART),
     Row('Cover Cache', ACT_PAGE, CACHE_PAGE_INDEX),
     Row('Settings Files', ACT_PAGE, FILES_PAGE_INDEX),
     Row('System Update', ACT_STOCK, STOCK_FWUPDATE),
@@ -463,7 +465,10 @@ IPOD = Page('m1plus_ipod', 'm1plus_ipod_page', 'Pod', kind='ipod')
 PODCASTS = Page('m1plus_podcasts', 'm1plus_podcasts_page', 'Podcasts', kind='podcasts')
 
 # The Soulseek page (patch/soulseek.c): a search button over a stock list holding one view the payload paints; results, songs, downloads.
-SOULSEEK = Page('m1plus_soulseek', 'm1plus_soulseek_page', 'Soulseek', kind='soulseek')
+SOULSEEK = Page('m1plus_soulseek', 'm1plus_soulseek_page', 'Soulseek', kind='sk')
+
+# The Fix Artists page (patch/fixartist.c): the same kind of page.
+FIXART = Page('m1plus_fixart', 'm1plus_fixart_page', 'Fix Artists', kind='fa')
 
 # The Tape page (patch/tape.c): a fullscreen window drawn landscape; the payload paints the cassette and takes the touches (opened from Now Playing's More dialog, not from a menu row).
 TAPE = Page('m1plus_tape', 'm1plus_tape_page', 'Cassette Mode', kind='tape')
@@ -534,7 +539,7 @@ QUEUE_PAGE = Page('m1plus_queue', 'm1plus_queue_page', 'Queue', kind='queue')
 # PAGES[0] is the entry page.
 PAGES = [MENU, COVER, ARTISTS, SHUFFLE_PAGE, SETTINGS_PAGE, EXTRAS_PAGE, ALBUMS, MENUCFG_PAGE, LIBRARY_PAGE, HOMESET_PAGE, PLAYLISTS, SONGS, DAILYMIX,
          EXTRASCFG_PAGE, DEVELOPER_PAGE, IPOD, PODCASTS, TAPE, NPSET_PAGE, KEYBOARD, KEYBOARDS_PAGE, SORT_PAGE, THEME_PAGE, ABOUT_PAGE, SEARCH, ALBUM_PAGE, VINYL, FOLDERS, QUEUE_PAGE,
-         RECORD_PAGE, VINYL_WHITE, VTHEME_PAGE, ONLINEART, CACHE_PAGE, COVLIST, FILES_PAGE, SOULSEEK]
+         RECORD_PAGE, VINYL_WHITE, VTHEME_PAGE, ONLINEART, CACHE_PAGE, COVLIST, FILES_PAGE, SOULSEEK, FIXART]
 assert PAGES[KEYBOARDS_PAGE_INDEX] is KEYBOARDS_PAGE
 assert PAGES[NPSET_PAGE_INDEX] is NPSET_PAGE
 assert PAGES[SHUFFLE_PAGE_INDEX] is SHUFFLE_PAGE and PAGES[SETTINGS_PAGE_INDEX] is SETTINGS_PAGE

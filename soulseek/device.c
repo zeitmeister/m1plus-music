@@ -7,6 +7,7 @@
  */
 #define _FILE_OFFSET_BITS 64
 #define _GNU_SOURCE
+#include "card.h"
 #include "slsk.h"
 #include "tags.h"
 
@@ -21,7 +22,6 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/file.h>
-#include <sys/mount.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -108,7 +108,7 @@ static const char *base(const char *path) {
 }
 static void copy(char *out, size_t cap, const char *in) { snprintf(out, cap, "%s", in); }
 
-static char usb_dir[200] = "/sys/kernel/config/usb_gadget/storage_demo";
+static char usb_dir[200] = CARD_USB;
 static int read_conf(const char *path) {
     char line[512];
     FILE *f = fopen(path, "r");
@@ -614,16 +614,6 @@ static void commands(int fd) {
         if (n == sizeof buf - 1) n = 0;
     }
 }
-/* The card is on its way out: USB storage mode began (storage_config.sh makes this directory) or the card was pulled (add_removesd.sh removes the mark). */
-static int card_taken(void) {
-    static int marked;
-    if (!access(usb_dir, F_OK)) return 1;
-    if (!access("/tmp/mmc_add", F_OK))
-        marked = 1;
-    else if (marked)
-        return 1;
-    return 0;
-}
 static int busy(void) {
     for (unsigned i = 0; i < njobs; i++)
         if (jobs[i]->state < J_DONE) return 1;
@@ -661,7 +651,7 @@ int main(int argc, char **argv) {
     else
         leftovers();
     int taken = 0;
-    while (!stop && !(taken = card_taken())) {
+    while (!stop && !(taken = card_taken(usb_dir))) {
         double t = seconds();
         if (!s && !fatal && (t_open == 0 || t - t_open > (conf.local ? 1 : 10))) {
             connect_now();
@@ -689,12 +679,7 @@ int main(int argc, char **argv) {
     if (dirty) write_state();
     disconnect();
     note(taken ? "---- end: the card is needed ----" : "---- end ----");
-    if (taken &&
-        !strncmp(outdir, "/mnt/mmc/",
-                 9)) { /* stock's own umount failed if a file was open: two systems must never write to one card */
-        sync();
-        umount("/mnt/mmc");
-    }
+    if (taken && !strncmp(outdir, "/mnt/mmc/", 9)) card_release();
     while (njobs) job_free(jobs[--njobs]);
     static const char *const FILES[] = {"cmd", "state", "results", "files", "tmp", "pid"};
     for (size_t i = 0; i < sizeof FILES / sizeof *FILES; i++) snprintf(p, sizeof p, "%s/%s", dir, FILES[i]), unlink(p);

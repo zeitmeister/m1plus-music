@@ -84,7 +84,7 @@ class Page(ListMachine):
 def asset_tests(ctx):
     expect = ctx.expect
     page = next(p for p in pod_pages.PAGES if p.key == 'm1plus_soulseek')
-    root = pod_ui.build_soulseek_page(page)
+    root = pod_ui.build_rowlist_page(page)
     built = awtk_ui.parse(open(os.path.join(ctx.workdir, UI), 'rb').read()) if hasattr(ctx, 'workdir') else root
     names = {}
     def walk(w, y):

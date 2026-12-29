@@ -165,6 +165,8 @@ extern int
 battpct_setting(void); /* patch/battery.c: Settings > Home Screen > Battery Percentage: 1 on, 0 off (the default) */
 extern int battpct_toggle(void); /* flip it, saved atomically; the new state, or -1 when it could not be saved */
 extern int proc_running(const char *pidfile, const char *comm); /* patch/wifits.c */
+extern void fixart_tick(
+    void); /* patch/fixartist.c, the same tick: no standby during an artist merge, and its names into the database */
 extern void
 slsk_tick(void); /* patch/soulseek.c, the status bar's 1 s tick: no standby while the Soulseek program runs */
 extern int wifits_setting(void); /* patch/wifits.c: Settings > Wi-Fi Transfer: 1 while stock's thttpd runs */

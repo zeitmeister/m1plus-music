@@ -16,6 +16,7 @@ in [history](../history.md); feature modules retain their detailed edge cases.
 | INPUT-01 | Tap, slow drag, flick, drag out-and-back, abort and catch a coasting list; scrolling must not open/play a row |
 | WIFI-01 | Wi-Fi Transfer while a track plays: playback continues, the address shows, uploads land; no dropouts during large uploads (also hi-res); Back stops the server. [Details](wifitransfer.md) |
 | SLSK-01 | Soulseek with music playing: search, take an album, leave the page, screen off: no dropouts, the album is in the library folder and plays. USB storage during a download: the card shows on the PC without errors. [Details](soulseek.md) |
+| TAG-01 | Fix Artists on an album with guests: Artists shows one name, the songs play, the cover stays; Undo brings the names back. [Details](fixartists.md) |
 | WIFI-02 | Settings > Wi-Fi Transfer: the switch starts the server, the note shows the address, uploads work from other pages while playing; the pull-down swipe still works; off stops it; the state survives leaving Settings and is off after a reboot; stock's page Back turns it off. [Details](wifitransfer.md) |
 | CAP-01 | Confirm/cancel a screenshot, leave the page, check indicator and captured colours; test missing/full card |
 

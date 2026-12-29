@@ -73,6 +73,8 @@ def _t(key, *texts, **by):
 TEXT = dict([
     # The Soulseek page (patch/soulseek.c): a name; the page's own texts are English in every language
     _t('Soulseek', *['Soulseek'] * len(_L)),
+    # Settings > Developer > Fix Artists (patch/fixartist.c): English in every language, as the page's own texts are
+    _t('Fix Artists', *['Fix Artists'] * len(_L)),
     _t('Appearance', '外观', '外觀', '外観', '화면 모드', 'Apparence', 'Darstellung',
        'Apariencia', 'Aspetto', 'รูปแบบหน้าจอ', 'Wygląd', 'Оформление', 'Вигляд'),
     _t('Light', '浅色', '淺色', 'ライト', '밝게', 'Clair', 'Hell',

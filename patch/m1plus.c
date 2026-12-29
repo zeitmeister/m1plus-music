@@ -59,7 +59,8 @@ enum {
     ACT_CLEARCACHE = 42,
     ACT_CCLIST = 43,
     ACT_WIFITS = 44,
-    ACT_SOULSEEK = 45
+    ACT_SOULSEEK = 45,
+    ACT_FIXART = 46
 };
 
 extern void shot_start(void); /* patch/shot.c: the Screenshot row: confirm, 5 s countdown, capture; or cancel */
@@ -68,6 +69,7 @@ extern int artists_open(
 extern int albums_open(void); /* patch/albums.c: Albums, our page in the mode used last (grid or list) */
 extern int playlists_open(void); /* patch/playlists.c: Playlists, a grid of mosaics of each playlist's covers */
 extern int ipod_open(void); /* patch/ipod.c: the virtual iPod Classic, a fullscreen page with a touch click wheel */
+extern int fixart_open(void); /* patch/fixartist.c: one artist for an album's songs */
 extern int soulseek_open(void); /* patch/soulseek.c: search and download music */
 extern int podcasts_open(void); /* patch/podcasts.c: the shows on the card and their episodes */
 extern int search_open(void); /* patch/search.c: our keyboard, then the results page; -1 when it did not open */
@@ -237,6 +239,8 @@ static int on_row(void *ctx, void *e) {
         podcasts_open();
     else if (row->action == ACT_SOULSEEK)
         soulseek_open();
+    else if (row->action == ACT_FIXART)
+        fixart_open();
     else if (row->action == ACT_SEARCH) {
         if (search_open() < 0)
             navigator_to_with_context(

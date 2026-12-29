@@ -11,8 +11,8 @@ engine has a command line for the PC.
 | `soulseek/sort.c` | Finished files into `ARTIST/ALBUM/` |
 | `soulseek/main.c` | The PC command line |
 | `soulseek/device.c` | The player's background program |
-| `patch/soulseek.c`, `soulseek.h` | The page and the standby tick |
-| `tools/pod_ui.py` `build_soulseek_page` | The page's asset, `m1plus_soulseek` |
+| `patch/soulseek.c`, `soulseek.h` | The page and the standby tick; its list is `patch/rowlist.c` |
+| `tools/pod_ui.py` `build_rowlist_page` | The page's asset, `m1plus_soulseek` |
 | `tools/mod_slsk.py` | Compiles the player's program into the rootfs |
 | `test/soulseek.py`, `test/soulseek_inflate.c`, `test/soulseek_sort.c` | A fake server and fake users on loopback; hostile and random input under ASan/UBSan |
 | `test/pod/soulseek.py` | The page and the tick |

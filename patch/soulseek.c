@@ -18,38 +18,27 @@
  */
 #include "offsets.inc"
 #include "stock.h"
-#include "azlist.h"
 #include "common.h"
-#include "grid.h"
 #include "home.h"
 #include "i18n.h"
 #include "keyboard.h"
+#include "rowlist.h"
 #include "search.h"
 #include "soulseek.h"
-
-#define I(w, off) (*(int *)((char *)(w) + (off)))
 
 static struct {
     int on, wait;
 } sk_run __attribute__((section(".scratch")));
 
 typedef struct {
-    char title[120], sub[120];
-    int ref; /* the result, song, job or choice; -1: not to be tapped */
-    int bar; /* 0..1000: the progress line; -1 none */
-} sk_row_t;
-typedef struct {
     int id, state, done, songs, have, all, rate, place, others;
     char title[120], user[40], text[120];
 } sk_job_t;
 
 static struct {
-    void *win, *field, *head, *sub, *list, *sv, *view, *status, *hint, *pill[2];
-    void *st_title, *st_sub;
+    void *win, *field, *head, *sub, *status, *hint, *pill[2];
     unsigned timer;
-    grid_t g;
-    sk_row_t *row; /* SK_ROWS */
-    int nrow;
+    rl_t l;
     char *file, *state; /* SK_FILE bytes: the file being read; the state as it was read last */
     sk_job_t job[SK_JOBS];
     int njob;
@@ -61,7 +50,6 @@ static struct {
     int mode, cur, off; /* the result or the job's id; the results' scroll offset while an album is up */
     int asked; /* the song list of result cur was asked for */
     int beat, start; /* ticks */
-    int down, down_x, down_y, press;
 } sk __attribute__((section(".scratch")));
 
 /* ---- the program ---- */
@@ -126,18 +114,6 @@ static void sk_mb(char *out, unsigned size, int kb) {
     else
         snprintf(out, size, "%d MB", kb / 1024);
 }
-static sk_row_t *sk_add(int ref) {
-    sk_row_t *r;
-    if (sk.nrow >= SK_ROWS) return (sk_row_t *)0;
-    r = &sk.row[sk.nrow++];
-    r->title[0] = r->sub[0] = 0, r->ref = ref, r->bar = -1;
-    return r;
-}
-static void sk_pair(const char *title, const char *sub) {
-    sk_row_t *r = sk_add(-1);
-    if (!r) return;
-    snprintf(r->title, sizeof r->title, "%s", title), snprintf(r->sub, sizeof r->sub, "%s", sub);
-}
 static void sk_job_line(const sk_job_t *j, char *out, unsigned size) {
     char a[24], b[24];
     sk_mb(a, sizeof a, j->have), sk_mb(b, sizeof b, j->all);
@@ -173,14 +149,14 @@ static sk_job_t *sk_job(int id) {
 }
 static void sk_rows_home(void) {
     int i;
-    sk_row_t *r;
-    if (sk.searching == 2 && sk.nres && (r = sk_add(SK_REF_RESULTS))) {
+    rl_row_t *r;
+    if (sk.searching == 2 && sk.nres && (r = rl_add(&sk.l, SK_REF_RESULTS))) {
         snprintf(r->title, sizeof r->title, "Last search");
         snprintf(r->sub, sizeof r->sub, "%s \xc2\xb7 %d found", sk.query, sk.nres);
     }
     for (i = sk.njob - 1; i >= 0; --i) { /* the newest first */
         const sk_job_t *j = &sk.job[i];
-        if (!(r = sk_add(j->id))) break;
+        if (!(r = rl_add(&sk.l, j->id))) break;
         snprintf(r->title, sizeof r->title, "%s", j->title);
         sk_job_line(j, r->sub, sizeof r->sub);
         if (j->state <= SKJ_LOAD) r->bar = sk_bar(j);
@@ -193,14 +169,14 @@ static void sk_rows_results(void) {
     while ((l = sk_line(&p))) {
         char mb[24], q[40], ext[8];
         int n, kb, kbps, hz, bits, slot, queued, k;
-        sk_row_t *r;
+        rl_row_t *r;
         if (*sk_field(&l) != 'R' || (unsigned)sk_int(&l) != sk.gen) continue;
         n = sk_int(&l), kb = sk_int(&l), kbps = sk_int(&l), hz = sk_int(&l), bits = sk_int(&l), slot = sk_int(&l);
         sk_int(&l), queued = sk_int(&l), sk_int(&l);
         snprintf(ext, sizeof ext, "%s", sk_field(&l));
         for (k = 0; ext[k]; ++k)
             if (ext[k] >= 'a' && ext[k] <= 'z') ext[k] = (char)(ext[k] - 32);
-        if (!(r = sk_add(i++))) break;
+        if (!(r = rl_add(&sk.l, i++))) break;
         snprintf(r->title, sizeof r->title, "%s", sk_field(&l));
         sk_mb(mb, sizeof mb, kb);
         if (bits > 16)
@@ -225,9 +201,9 @@ static void sk_rows_album(void) {
     while ((l = sk_line(&p))) {
         char mb[24];
         int secs, kb;
-        sk_row_t *r;
+        rl_row_t *r;
         sk_field(&l), secs = sk_int(&l), kb = sk_int(&l);
-        if (!(r = sk_add(i++))) break;
+        if (!(r = rl_add(&sk.l, i++))) break;
         snprintf(r->title, sizeof r->title, "%s", sk_field(&l));
         sk_mb(mb, sizeof mb, kb);
         if (secs)
@@ -239,22 +215,22 @@ static void sk_rows_album(void) {
 static void sk_rows_job(const sk_job_t *j) {
     char a[120], b[24], c[24];
     sk_job_line(j, a, sizeof a);
-    sk_pair(a, "Status");
-    if (j->state <= SKJ_LOAD && sk.nrow) sk.row[sk.nrow - 1].bar = sk_bar(j);
+    rl_pair(&sk.l, -1, a, "Status");
+    if (j->state <= SKJ_LOAD && sk.l.n) sk.l.row[sk.l.n - 1].bar = sk_bar(j);
     snprintf(a, sizeof a, "%d of %d", j->done, j->songs);
-    sk_pair(a, "Songs finished");
+    rl_pair(&sk.l, -1, a, "Songs finished");
     if (j->state <= SKJ_LOAD) {
         sk_mb(b, sizeof b, j->have), sk_mb(c, sizeof c, j->all);
         snprintf(a, sizeof a, "%s of %s", b, c);
-        sk_pair(a, "Downloaded");
+        rl_pair(&sk.l, -1, a, "Downloaded");
         if (j->state == SKJ_LOAD) {
             snprintf(a, sizeof a, "%d KB/s", j->rate);
-            sk_pair(a, "Speed");
+            rl_pair(&sk.l, -1, a, "Speed");
         }
         snprintf(a, sizeof a, "%d", j->others);
-        sk_pair(a, "Other users who have it");
+        rl_pair(&sk.l, -1, a, "Other users who have it");
     }
-    if (j->state == SKJ_DONE) sk_pair("Run Update Library", "To see it in Albums and Artists");
+    if (j->state == SKJ_DONE) rl_pair(&sk.l, -1, "Run Update Library", "To see it in Albums and Artists");
 }
 static void sk_rows_artist(int id) {
     char *p = sk.file, *l;
@@ -262,9 +238,9 @@ static void sk_rows_artist(int id) {
     while (sk.state[n]) ++n;
     memcpy(sk.file, sk.state, (unsigned)n + 1);
     while ((l = sk_line(&p))) {
-        sk_row_t *r;
+        rl_row_t *r;
         if (*sk_field(&l) != 'C' || sk_int(&l) != id) continue;
-        if (!(r = sk_add(i++))) break;
+        if (!(r = rl_add(&sk.l, i++))) break;
         snprintf(r->title, sizeof r->title, "%s", sk_field(&l));
         snprintf(r->sub, sizeof r->sub, "Use this artist's folder");
     }
@@ -280,11 +256,10 @@ static void sk_label(void *w, const char *text) {
     widget_set_text_utf8(w, text);
     widget_set_visible(w, *text != 0, 0);
 }
-static int sk_off(void) { return I(sk.sv, SC_YOFF); }
 static void sk_pills(const char *a, const char *b) { /* one: the whole width */
     sk_show(sk.pill[0], a != 0);
     sk_show(sk.pill[1], b != 0);
-    if (a) widget_set_text_utf8(sk.pill[0], a), widget_resize(sk.pill[0], b ? SK_PILL_W : 288, SK_PILL_H);
+    if (a) widget_set_text_utf8(sk.pill[0], a), widget_resize(sk.pill[0], b ? RL_PILL_W : 288, RL_PILL_H);
     if (b) widget_set_text_utf8(sk.pill[1], b);
 }
 static int sk_starts(const char *s, const char *with) {
@@ -321,11 +296,12 @@ static void sk_words(const char **t, const char **h) {
 static void sk_sync(void) {
     const sk_job_t *j = sk.mode >= SK_JOB ? sk_job(sk.cur) : (sk_job_t *)0;
     const char *t = "", *h = "";
-    int hh, room = sk.mode >= SK_ALBUM && sk.mode != SK_ARTIST ? SK_FOOT : SE_BOTTOM;
+    int foot;
     if (sk.mode >= SK_JOB && (!j || (sk.mode == SK_ARTIST && j->state != SKJ_ASK)))
         sk.mode = SK_HOME; /* it is gone, or answered */
     if (sk.mode == SK_ALBUM && sk.gen != sk.got) sk.mode = SK_RESULTS; /* the results are */
-    sk.nrow = 0;
+    foot = sk.mode == SK_ALBUM || sk.mode == SK_JOB;
+    sk.l.n = 0;
     if (sk.mode == SK_HOME)
         sk_rows_home();
     else if (sk.mode == SK_RESULTS && sk.searching == 2 && !sk.want)
@@ -336,7 +312,7 @@ static void sk_sync(void) {
         sk_rows_job(j);
     else if (sk.mode == SK_ARTIST)
         sk_rows_artist(sk.cur);
-    if (!sk.nrow) sk_words(&t, &h);
+    if (!sk.l.n) sk_words(&t, &h);
     sk_label(sk.status, t), sk_label(sk.hint, h);
     sk_show(sk.field, sk.mode <= SK_RESULTS);
     widget_set_text_utf8(sk.field, sk.query[0] ? sk.query : TR("Search"));
@@ -344,26 +320,20 @@ static void sk_sync(void) {
     if (sk.mode >= SK_JOB)
         sk_label(sk.head, j->title), sk_label(sk.sub, sk.mode == SK_ARTIST ? "Which artist?" : j->user);
     if (sk.mode == SK_ALBUM)
-        sk_pills(sk.nrow ? "Download Album" : (char *)0, (char *)0);
+        sk_pills(sk.l.n ? "Download Album" : (char *)0, (char *)0);
     else if (sk.mode == SK_JOB && j->state <= SKJ_LOAD)
         sk_pills("Cancel", j->others ? "Other User" : (char *)0);
     else if (sk.mode == SK_JOB)
         sk_pills("Remove", j->state == SKJ_FAILED ? "Try Again" : (char *)0);
     else
         sk_pills((char *)0, (char *)0);
-    hh = sk.nrow * SE_ROW_H + room;
-    if (hh < SE_LIST_H) hh = SE_LIST_H;
-    widget_resize(sk.view, 320, hh);
-    widget_set_prop_int(sk.sv, "virtual_h", hh);
-    if (sk_off() > hh - SE_LIST_H) widget_set_prop_int(sk.sv, "yoffset", hh - SE_LIST_H);
-    grid_drop(&sk.g); /* the texts are cut anew */
-    widget_invalidate_force(sk.win, (void *)0);
+    rl_layout(&sk.l, foot ? RL_FOOT : SE_BOTTOM, foot ? RL_PILL_Y - SE_LIST_Y - 8 : SE_LIST_H);
 }
 static void sk_go(int mode, int cur, int off) {
     sk.mode = mode, sk.cur = cur;
-    sk.down = -1, sk.press = 0;
+    rl_unpress(&sk.l);
     sk_sync();
-    widget_set_prop_int(sk.sv, "yoffset", off);
+    rl_scroll(&sk.l, off);
 }
 
 /* The program's state, when it changed. */
@@ -428,8 +398,8 @@ static int sk_tick(const void *timer) {
         }
     }
     if (sk.searching == 2 && sk.got != sk.gen) sk.got = sk.gen, changed = 1;
-    if (sk.mode == SK_ALBUM && !sk.nrow && ++sk.asked < SK_BEAT * 2) changed = 1; /* the song list is on its way */
-    if (changed && !grid_moving(sk.sv))
+    if (sk.mode == SK_ALBUM && !sk.l.n && ++sk.asked < SK_BEAT * 2) changed = 1; /* the song list is on its way */
+    if (changed && !grid_moving(sk.l.sv))
         sk_sync();
     else if (changed)
         sk.state[0] = 0; /* not under a moving finger: read again next time */
@@ -480,7 +450,7 @@ static int sk_on_pill(void *ctx, void *e) {
 }
 static void sk_tap(int r) {
     char line[48];
-    int ref = sk.row[r].ref;
+    int ref = sk.l.row[r].ref;
     if (sk.mode == SK_HOME && ref == SK_REF_RESULTS)
         sk_go(SK_RESULTS, 0, sk.off);
     else if (sk.mode == SK_HOME) {
@@ -488,8 +458,8 @@ static void sk_tap(int r) {
         sk_go(j && j->state == SKJ_ASK ? SK_ARTIST : SK_JOB, ref, 0);
     } else if (sk.mode == SK_RESULTS) {
         char title[120];
-        snprintf(title, sizeof title, "%s", sk.row[r].title);
-        sk.off = sk_off(), sk.asked = 0;
+        snprintf(title, sizeof title, "%s", sk.l.row[r].title);
+        sk.off = rl_off(&sk.l), sk.asked = 0;
         snprintf(line, sizeof line, "open %u %d\n", sk.gen, ref);
         sk_tell(line);
         sk_go(SK_ALBUM, ref, 0);
@@ -502,82 +472,12 @@ static void sk_tap(int r) {
     }
 }
 
-/* ---- paint and touch (as Find Cover & Lyrics' rows) ---- */
-
-static grid_tile_t *sk_tile(int r) {
-    int fresh;
-    grid_tile_t *t = grid_tile(&sk.g, r, 0, 0, &fresh);
-    if (fresh) grid_set(t, sk.row[r].title, sk.row[r].sub, 0);
-    return t;
-}
-static int sk_on_paint(void *ctx, void *e) {
-    void *canvas = e ? *(void **)((char *)e + EVENT_PAINT_CANVAS) : (void *)0;
-    int off, r, r0, r1, pass, end;
-    (void)ctx;
-    if (!canvas || !sk.win) return RET_OK;
-    off = sk_off(), r0 = off < 0 ? 0 : off / SE_ROW_H, r1 = (off + SE_LIST_H - 1) / SE_ROW_H;
-    if (r1 > sk.nrow - 1) r1 = sk.nrow - 1;
-    end = sk.mode == SK_ALBUM || sk.mode == SK_JOB ? SK_PILL_Y - SE_LIST_Y - 8 : SE_LIST_H; /* the pills' ground */
-    I(canvas, CANVAS_OY) += off;
-    for (r = r0; r <= r1; ++r) {
-        int y = r * SE_ROW_H - off;
-        if (sk.press == r + 1) az_fill_h(canvas, 0, y, y + SE_ROW_H - 1, 320, LIST_PRESS, end);
-        az_fill_h(canvas, SK_X, y + SE_ROW_H - 1, y + SE_ROW_H, 320 - 2 * SK_X, LIST_HAIR, end);
-        if (sk.row[r].bar >= 0) {
-            az_fill_h(canvas, SK_X, y + SE_ROW_H - 4, y + SE_ROW_H - 1, 320 - 2 * SK_X, SK_BAR_BG, end);
-            az_fill_h(canvas, SK_X, y + SE_ROW_H - 4, y + SE_ROW_H - 1,
-                      (320 - 2 * SK_X) * (sk.row[r].bar > 1000 ? 1000 : sk.row[r].bar) / 1000, SK_BAR_FG, end);
-        }
-    }
-    for (pass = 0; pass < 2; ++pass) {
-        widget_prepare_text_style(pass ? sk.st_sub : sk.st_title, canvas);
-        for (r = r0; r <= r1; ++r)
-            grid_text(canvas, sk_tile(r), pass, SK_X, r * SE_ROW_H - off + (pass ? LIST_SUB_Y : LIST_TITLE_Y),
-                      320 - 2 * SK_X, pass ? LIST_SUB_H : LIST_TITLE_H, end);
-    }
-    I(canvas, CANVAS_OY) -= off;
-    return RET_OK;
-}
-static int sk_at(void *e, int *x, int *y) { /* the row under the pointer, -1 for none that can be tapped */
-    int pt[2], r;
-    pt[0] = I(e, PE_X), pt[1] = I(e, PE_Y);
-    widget_to_local(sk.view, pt);
-    *x = pt[0], *y = pt[1];
-    r = pt[1] >= 0 ? pt[1] / SE_ROW_H : -1;
-    return r < sk.nrow && r >= 0 && sk.row[r].ref != -1 ? r : -1;
-}
-static void sk_unpress(void) {
-    if (sk.press) sk.press = 0, widget_invalidate_force(sk.sv, (void *)0);
-}
-static int sk_on_down(void *ctx, void *e) {
-    (void)ctx;
-    sk.down = e ? sk_at(e, &sk.down_x, &sk.down_y) : -1;
-    if (sk.down >= 0) sk.press = sk.down + 1, widget_invalidate_force(sk.sv, (void *)0);
-    return RET_OK;
-}
-static int sk_on_up(void *ctx, void *e) {
-    int x, y, r, a = sk.down;
-    (void)ctx;
-    sk.down = -1;
-    sk_unpress();
-    if (a < 0 || !e) return RET_OK;
-    r = sk_at(e, &x, &y);
-    x -= sk.down_x, y -= sk.down_y;
-    if (r == a && x < SC_DRAG_PX && x > -SC_DRAG_PX && y < SC_DRAG_PX && y > -SC_DRAG_PX) sk_tap(r);
-    return RET_OK;
-}
-static int sk_on_abort(void *ctx, void *e) { /* it became a drag */
-    (void)ctx, (void)e;
-    sk.down = -1;
-    sk_unpress();
-    return RET_OK;
-}
 static int sk_on_destroy(void *ctx, void *e) {
     (void)e;
     if (ctx != sk.win) return RET_OK;
     if (sk.timer) timer_remove(sk.timer);
-    grid_free(&sk.g);
-    free(sk.row), free(sk.file), free(sk.state);
+    rl_free(&sk.l);
+    free(sk.file), free(sk.state);
     memset(&sk, 0, sizeof sk);
     return RET_OK;
 }
@@ -596,22 +496,13 @@ int soulseek_open(void) {
     sk.pill[0] = pod_bind(sk.win, "sk_pill0", sk_on_pill, (void *)0);
     sk.pill[1] = pod_bind(sk.win, "sk_pill1", sk_on_pill, (void *)1);
     sk.head = widget_lookup(sk.win, "sk_head", 1), sk.sub = widget_lookup(sk.win, "sk_sub", 1);
-    sk.list = widget_lookup(sk.win, "sk_listview", 1), sk.sv = widget_lookup(sk.win, "sk_scrollview", 1);
-    sk.view = widget_lookup(sk.win, "sk_view", 1);
     sk.status = widget_lookup(sk.win, "sk_status", 1), sk.hint = widget_lookup(sk.win, "sk_hint", 1);
-    sk.st_title = widget_lookup(sk.win, "label_row_title", 1), sk.st_sub = widget_lookup(sk.win, "label_row_sub", 1);
-    sk.row = calloc(SK_ROWS, sizeof *sk.row), sk.file = calloc(SK_FILE, 1), sk.state = calloc(SK_STATE, 1);
-    ok = sk.field && sk.pill[0] && sk.pill[1] && sk.head && sk.sub && sk.list && sk.sv && sk.view && sk.status &&
-         sk.hint && sk.st_title && sk.st_sub && sk.row && sk.file && sk.state &&
-         grid_init(&sk.g, sk.win, SK_TILES, 8, 0);
+    sk.file = calloc(SK_FILE, 1), sk.state = calloc(SK_STATE, 1);
+    ok = rl_open(&sk.l, sk.win, "sk_view", "sk_scrollview", SK_ROWS, sk_tap) && sk.field && sk.pill[0] && sk.pill[1] &&
+         sk.head && sk.sub && sk.status && sk.hint && sk.file && sk.state;
     if (ok) {
-        widget_on(sk.view, EVT_POINTER_DOWN, sk_on_down, (void *)0);
-        widget_on(sk.view, EVT_POINTER_UP, sk_on_up, (void *)0);
-        widget_on(sk.view, EVT_POINTER_ABORT, sk_on_abort, (void *)0);
-        widget_on(sk.view, EVT_AFTER_PAINT, sk_on_paint, (void *)0);
         label_set_line_wrap(sk.hint, 1);
         widget_set_prop_bool(sk.hint, "word_wrap", 1);
-        sk.down = -1;
         sk.timer = timer_add(sk_tick, (void *)0, SK_TICK_MS);
     }
     if (!ok || !sk.timer) {

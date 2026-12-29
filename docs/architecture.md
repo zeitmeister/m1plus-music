@@ -22,6 +22,7 @@ for commands, [UI](ui.md) for layout/assets, and [history](history.md) for recor
 | [Safety](modules/safety.md) | Allowed entry points and required invariants |
 | [Validation](modules/validation.md) | Test boundaries and what they prove |
 | [Soulseek](modules/soulseek.md) | The search and download page, its background program, and a command-line client for the PC |
+| [Fix Artists](modules/fixartists.md) | One artist name for an album's songs: tags and library |
 | [q2-pod comparison](modules/q2pod.md) | Corresponding mechanisms and platform differences |
 
 ## Features
