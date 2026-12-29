@@ -775,6 +775,7 @@ class Machine:
             ret = getattr(self, 'net', 0)
         elif name == 'networkGetIPAddr':
             self.calls.append(('networkGetIPAddr', a0)); self.u.mem_write(a1, getattr(self, 'ip', b'') + b'\0'); ret = 0
+        elif name == 'system': self.calls.append(('system', self.read_cstr(a0))); ret = 0
         elif name == 'switch_wifitransport':   # stock: 1 starts thttpd and sets wifitransport_flag, 0 kills it and clears the flag (the process: a pid file and its /proc comm in self.fs)
             self.calls.append(('switch_wifitransport', a0)); self.u.mem_write(0xa05abc, b'\x01' if a0 else b'\x00'); ret = 1
             if a0: self.fs['/run/thttpd.pid'] = b'321\n'; self.fs['/proc/321/comm'] = b'thttpd\n'

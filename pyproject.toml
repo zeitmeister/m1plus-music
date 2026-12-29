@@ -8,6 +8,7 @@ dependencies = [
     "pillow==13.0.0",
     "fonttools==4.67.0",
     "unicorn==2.1.4",
+    "ziglang==0.17.1",
 ]
 
 [tool.uv]

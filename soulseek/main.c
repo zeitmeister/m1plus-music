@@ -4,6 +4,7 @@
  */
 #define _GNU_SOURCE
 #include "slsk.h"
+#include "tags.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -15,13 +16,7 @@
 
 #define PAGE 20
 
-struct folder { /* files first..last of one user's answer, all in one folder */
-    const struct slsk_reply *r;
-    unsigned first, n;
-    size_t dirlen;
-};
-
-static struct folder *folders;
+static const struct slsk_folder *folders;
 static unsigned nfolders, shown;
 static int logged_in;
 static volatile sig_atomic_t stop;
@@ -46,7 +41,12 @@ static void on_event(void *ctx, enum slsk_event ev, const char *text, struct sls
     if (ev == SLSK_DISCONNECTED) printf("\nDisconnected: %s\n", text);
     if (ev == SLSK_MESSAGE) printf("\n[message] %s\n", text);
     if (ev != SLSK_DOWNLOAD) return;
-    slsk_clean(name, sizeof name, base(d->path));
+    slsk_clean(name, sizeof name, d->cover ? "cover" : base(d->path));
+    if (d->cover && (d->state == DL_CONNECTING || (d->state == DL_QUEUED && !d->place))) return;
+    if (d->cover && d->state == DL_FAILED) {
+        printf("  no cover: %s\n", d->why);
+        return;
+    }
     switch (d->state) {
     case DL_CONNECTING:
         printf("  %s: %s\n", name, d->tries ? "broke off, trying again" : "connecting");
@@ -72,36 +72,6 @@ static void on_event(void *ctx, enum slsk_event ev, const char *text, struct sls
     fflush(stdout);
 }
 
-static int better(const void *a, const void *b) {
-    const struct folder *x = a, *y = b;
-    if (x->r->slot_free != y->r->slot_free) return y->r->slot_free - x->r->slot_free;
-    if (x->r->queued != y->r->queued) return x->r->queued < y->r->queued ? -1 : 1;
-    if (x->r->speed != y->r->speed) return x->r->speed > y->r->speed ? -1 : 1;
-    return x->first < y->first ? -1 : x->first > y->first;
-}
-static void group(struct slsk *s) {
-    unsigned n, cap = 0;
-    const struct slsk_reply *r = slsk_search_end(s, &n);
-    nfolders = shown = 0;
-    free(folders), folders = NULL;
-    for (unsigned i = 0; i < n; i++)
-        for (unsigned j = 0; j < r[i].nfiles; j++) {
-            const char *p = r[i].files[j].path;
-            size_t len = (size_t)(base(p) - p);
-            struct folder *f = nfolders ? &folders[nfolders - 1] : NULL;
-            if (f && f->r == &r[i] && f->dirlen == len && !memcmp(p, r[i].files[f->first].path, len)) {
-                f->n++;
-                continue;
-            }
-            if (nfolders == cap) {
-                struct folder *g = realloc(folders, (cap = cap ? cap * 2 : 64) * sizeof *g);
-                if (!g) return;
-                folders = g;
-            }
-            folders[nfolders++] = (struct folder){&r[i], j, 1, len};
-        }
-    if (nfolders) qsort(folders, nfolders, sizeof *folders, better);
-}
 static void quality(char *out, size_t cap, const struct slsk_file *f) {
     const char *dot = strrchr(f->path, '.');
     const char *ext = dot ? dot + 1 : ""; /* one of the engine's audio extensions: safe to print */
@@ -115,26 +85,26 @@ static void quality(char *out, size_t cap, const struct slsk_file *f) {
 static void list(void) {
     unsigned end = shown + PAGE < nfolders ? shown + PAGE : nfolders;
     for (; shown < end; shown++) {
-        const struct folder *f = &folders[shown];
-        const struct slsk_file *file = &f->r->files[f->first];
+        const struct slsk_folder *f = &folders[shown];
+        const struct slsk_file *file = &f->reply->files[f->first];
         char dir[1100], name[400], user[80], q[40];
         size_t len = f->dirlen ? f->dirlen - 1 : 0;
         const char *d = file->path + len;
         for (int seps = 0; d > file->path && (d[-1] != '\\' || ++seps < 2);)
             d--; /* the last two folders say artist and album */
         snprintf(dir, sizeof dir, "%.*s", (int)(file->path + len - d), d);
-        slsk_clean(name, sizeof name, dir), slsk_clean(user, sizeof user, f->r->user);
+        slsk_clean(name, sizeof name, dir), slsk_clean(user, sizeof user, f->reply->user);
         uint64_t size = 0;
         for (unsigned i = 0; i < f->n; i++) size += file[i].size;
         quality(q, sizeof q, file);
         char wait[40] = "free";
-        if (!f->r->slot_free) snprintf(wait, sizeof wait, "queue %u", f->r->queued);
+        if (!f->reply->slot_free) snprintf(wait, sizeof wait, "queue %u", f->reply->queued);
         printf("%3u  %s\n     %u file%s, %.1f MB, %s, %s, from %s\n", shown + 1, name[0] ? name : "(no folder)", f->n,
                f->n == 1 ? "" : "s", (double)size / 1e6, q, wait, user);
     }
     if (shown < nfolders) printf("%u more folders: type 'more'\n", nfolders - shown);
 }
-static struct folder *pick(const char *arg, unsigned *file) {
+static const struct slsk_folder *pick(const char *arg, unsigned *file) {
     unsigned n = 0;
     *file = 0;
     char extra;
@@ -147,10 +117,10 @@ static struct folder *pick(const char *arg, unsigned *file) {
 }
 static void show(const char *arg) {
     unsigned one;
-    struct folder *f = pick(arg, &one);
+    const struct slsk_folder *f = pick(arg, &one);
     if (!f) return;
     for (unsigned i = 0; i < f->n; i++) {
-        const struct slsk_file *file = &f->r->files[f->first + i];
+        const struct slsk_file *file = &f->reply->files[f->first + i];
         char name[400], q[40];
         slsk_clean(name, sizeof name, base(file->path));
         quality(q, sizeof q, file);
@@ -158,14 +128,78 @@ static void show(const char *arg) {
                file->secs % 60);
     }
 }
+/* Sorting (-m): when every file of a "get" is finished, its albums go to the library; one whose artist is not clear waits for the user's "artist N". */
+struct batch {
+    struct batch *next;
+    unsigned n;
+    struct slsk_dl *d[];
+};
+static struct batch *batches;
+static struct slsk_album *ask[16];
+static unsigned nask;
+static const char *library;
+
+static void say(void *ctx, const char *text) { (void)ctx, printf("  %s\n", text); }
+static void ask_artist(void) {
+    if (!nask) return;
+    char name[TAG_MAX];
+    slsk_clean(name, sizeof name, ask[0]->album);
+    printf("Which artist folder for \"%s\"?\n", name);
+    for (unsigned i = 0; i < ask[0]->nchoices; i++) printf("  artist %u   %s\n", i + 1, ask[0]->choices[i]);
+}
+static void answer_artist(const char *arg) {
+    int n = atoi(arg);
+    if (!nask || n < 1 || (unsigned)n > ask[0]->nchoices) {
+        printf(nask ? "No such number.\n" : "Nothing to choose.\n");
+        return;
+    }
+    slsk_place(library, ask[0], ask[0]->choices[n - 1], say, NULL);
+    free(ask[0]);
+    memmove(ask, ask + 1, --nask * sizeof *ask);
+    ask_artist();
+}
+static void sort_finished(void) {
+    for (struct batch **p = &batches; *p;) {
+        struct batch *b = *p;
+        const char *files[SLSK_MAX_DL];
+        unsigned n = 0, open = 0;
+        for (unsigned i = 0; i < b->n; i++) {
+            open += b->d[i]->state < DL_DONE;
+            if (b->d[i]->state == DL_DONE && !access(b->d[i]->dest, F_OK)) files[n++] = b->d[i]->dest;
+        }
+        if (open) {
+            p = &b->next;
+            continue;
+        }
+        *p = b->next, free(b);
+        struct slsk_album *a;
+        unsigned na = slsk_albums(files, n, &a);
+        for (unsigned i = 0; i < na; i++) {
+            struct slsk_album *keep;
+            if (a[i].artist[0] || !a[i].album[0] || !a[i].nchoices || nask == 16 || !(keep = malloc(sizeof *keep))) {
+                slsk_place(library, &a[i], a[i].artist, say, NULL);
+                continue;
+            }
+            *keep = a[i], ask[nask++] = keep;
+            if (nask == 1) ask_artist();
+        }
+        free(a);
+    }
+}
 static void get(struct slsk *s, const char *arg) {
     unsigned one;
-    struct folder *f = pick(arg, &one);
+    const struct slsk_folder *f = pick(arg, &one);
     if (!f) return;
+    struct batch *b = library ? malloc(sizeof *b + (f->n + 1) * sizeof *b->d) : NULL;
+    if (b) b->n = 0, b->next = batches, batches = b;
     for (unsigned i = one ? one - 1 : 0; i < (one ? one : f->n); i++) {
-        const struct slsk_file *file = &f->r->files[f->first + i];
-        if (!slsk_get(s, f->r->user, file->path, file->size)) printf("The download list is full (%d).\n", SLSK_MAX_DL);
+        const struct slsk_file *file = &f->reply->files[f->first + i];
+        struct slsk_dl *d = slsk_get(s, f->reply->user, file->path, file->size);
+        if (d && b && b->n < SLSK_MAX_DL) b->d[b->n++] = d;
+        if (!d) printf("The download list is full (%d).\n", SLSK_MAX_DL);
     }
+    struct slsk_dl *d = slsk_get_cover(s, f->reply->user, f->reply->files[f->first].path);
+    if (d && b) b->d[b->n++] = d;
 }
 static int busy(struct slsk *s) {
     struct slsk_dl *d;
@@ -178,9 +212,9 @@ static void downloads(struct slsk *s) {
     struct slsk_dl *d;
     for (unsigned i = 0; (d = slsk_downloads(s, i)); i++) {
         char name[256];
-        slsk_clean(name, sizeof name, base(d->path));
-        printf("  %-11s %3.0f%%  %s %s\n", WORD[d->state], 100.0 * (double)d->have / (double)d->size, name,
-               d->state == DL_FAILED ? d->why : "");
+        slsk_clean(name, sizeof name, d->cover ? "cover" : base(d->path));
+        printf("  %-11s %3.0f%%  %s %s\n", WORD[d->state], d->size ? 100.0 * (double)d->have / (double)d->size : 0.0,
+               name, d->state == DL_FAILED ? d->why : "");
     }
 }
 static void stats(struct slsk *s) {
@@ -188,6 +222,7 @@ static void stats(struct slsk *s) {
     unsigned tried = t->reached + t->unreached, done = 0, unreachable = 0, other = 0;
     struct slsk_dl *d;
     for (unsigned i = 0; (d = slsk_downloads(s, i)); i++) {
+        if (d->cover) continue;
         done += d->state == DL_DONE;
         if (d->state == DL_FAILED) d->unreachable ? unreachable++ : other++;
     }
@@ -204,6 +239,7 @@ static void help(void) {
            "  more           next folders\n"
            "  show 3         the files in folder 3\n"
            "  get 3          download folder 3;  get 3.1  only its first file\n"
+           "  artist 2       choose the artist folder, when asked (with -m)\n"
            "  dl             downloads\n"
            "  stats          how many users could be reached\n"
            "  quit\n");
@@ -239,9 +275,12 @@ int main(int argc, char **argv) {
         .host = "server.slsknet.org", .port = 2242, .listen_port = 2234, .outdir = "out/soulseek", .event = on_event};
     double window = 15, search_end = 0;
     int opt;
-    while ((opt = getopt(argc, argv, "o:l:s:p:w:Th")) != -1) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
+    while ((opt = getopt(argc, argv, "o:m:l:s:p:w:Th")) != -1) {
         if (opt == 'o')
             cfg.outdir = optarg;
+        else if (opt == 'm')
+            library = optarg;
         else if (opt == 'l')
             cfg.listen_port = number(optarg, 1, 65535);
         else if (opt == 's')
@@ -253,7 +292,8 @@ int main(int argc, char **argv) {
         else if (opt == 'T')
             cfg.allow_private = 1;
         else {
-            printf("usage: slsk [-o FOLDER] [-l LISTEN_PORT] [-w SEARCH_SECONDS] [-s SERVER] [-p SERVER_PORT] [-T "
+            printf("usage: slsk [-o FOLDER] [-m MUSIC_LIBRARY (sort into ARTIST/ALBUM)] [-l LISTEN_PORT] [-w "
+                   "SEARCH_SECONDS] [-s SERVER] [-p SERVER_PORT] [-T "
                    "(tests: allow local addresses)]\n");
             return opt == 'h' ? 0 : 2;
         }
@@ -289,10 +329,11 @@ int main(int argc, char **argv) {
         if (logged_in && !was_in) was_in = 1, help(), prompt();
         if (search_end && seconds() >= search_end) {
             search_end = 0;
-            group(s);
+            nfolders = slsk_search_end(s, &folders), shown = 0;
             printf("%u folders\n", nfolders);
             list(), prompt();
         }
+        sort_finished();
         if (eof && !search_end && !busy(s)) break;
         if (ready > 0) {
             ssize_t n =
@@ -323,6 +364,8 @@ int main(int argc, char **argv) {
                 show(arg);
             else if (!strcmp(line, "get") && arg)
                 get(s, arg);
+            else if (!strcmp(line, "artist") && arg)
+                answer_artist(arg);
             else if (!strcmp(line, "dl"))
                 downloads(s);
             else if (!strcmp(line, "stats"))
@@ -334,7 +377,11 @@ int main(int argc, char **argv) {
     }
     printf("\n");
     if (was_in) stats(s);
+    while (nask) free(ask[--nask]);
+    while (batches) {
+        struct batch *b = batches;
+        batches = b->next, free(b);
+    }
     slsk_close(s);
-    free(folders);
     return failed;
 }

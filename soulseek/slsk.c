@@ -10,6 +10,7 @@
 #include "slsk.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netdb.h>
@@ -26,15 +27,16 @@
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
-#include <zlib.h>
 
 #define MAX_CONN 96
 #define MAX_REPLY_CONN 48 /* of them, connections made only because a user wants to answer a search */
 #define MAX_ASKS 256 /* users waiting for such a connection */
 #define MAX_WANTS 32
 #define SERVER_MSG_CAP 65536u /* a longer server message (the room list) is skipped unread */
-#define PEER_MSG_CAP 1048576u
-#define INFLATE_CAP 4194304u
+#define PEER_MSG_CAP 262144u
+#define PEER_BUF_TOTAL 4194304u /* unfinished messages of all users together */
+#define INFLATE_CAP 2097152u
+#define SYNC_BYTES 524288u /* written to the card this often: one long write would hold it from the music */
 #define CHUNK 65536
 #define FREE_MARGIN (32ull << 20) /* the disk keeps this much free */
 #define VERSION_MAJOR 177 /* the number set aside for experimental clients */
@@ -50,6 +52,9 @@
 #define REPLY_IDLE_MS 500
 #define REQUEUE_MS 300000
 #define MAX_TRIES 3
+#define LIST_MS 20000 /* for the list of a folder */
+#define COVER_MIN 2048u
+#define COVER_MAX 3145728u /* the player has to decode it */
 
 /* ---- bytes ---- */
 
@@ -233,6 +238,7 @@ struct slsk {
     struct want wants[MAX_WANTS];
     struct slsk_reply *replies;
     unsigned nreplies, nfiles;
+    struct slsk_folder *folders;
     size_t text;
     struct slsk_dl *dls[SLSK_MAX_DL];
     unsigned ndl;
@@ -341,7 +347,7 @@ static struct conn *peer_conn(struct slsk *s, const char *user) {
 /* ---- downloads ---- */
 
 static void dl_state(struct slsk *s, struct slsk_dl *d, enum slsk_state st) {
-    d->state = st, d->t_state = s->now;
+    d->t_ms = s->now - d->t_state, d->state = st, d->t_state = s->now;
     emit(s, SLSK_DOWNLOAD, NULL, d);
 }
 static void dl_detach(struct slsk_dl *d) {
@@ -368,8 +374,13 @@ static void dl_retry(struct slsk *s, struct slsk_dl *d, const char *why) {
     dl_state(s, d, DL_CONNECTING);
 }
 static void dl_queue(struct slsk *s, struct conn *c, struct slsk_dl *d) {
-    size_t m = msg_begin(&c->out, 43);
-    putstr(&c->out, d->path);
+    int list = d->cover && !d->size; /* first: what is in the folder */
+    size_t m = msg_begin(&c->out, list ? 36 : 43);
+    if (list)
+        put32(&c->out, s->next_token++), put32(&c->out, (uint32_t)strlen(d->path) - 1),
+            put(&c->out, d->path, strlen(d->path) - 1);
+    else
+        putstr(&c->out, d->path);
     msg_end(&c->out, m);
     d->t_place = s->now, d->place = 0;
     dl_state(s, d, DL_QUEUED);
@@ -421,7 +432,7 @@ static struct slsk_dl *dl_find(struct slsk *s, const char *user, const char *pat
 }
 
 /* One path component from a name off the network: valid on FAT and exFAT, never "..", never hidden. */
-static void safe_name(char *out, size_t cap, const char *in, size_t n) {
+void slsk_safe_name(char *out, size_t cap, const char *in, size_t n) {
     char raw[512], tmp[600];
     if (n >= sizeof raw) in += n - (sizeof raw - 1), n = sizeof raw - 1; /* keep the end: the extension is there */
     memcpy(raw, in, n), raw[n] = 0;
@@ -442,47 +453,138 @@ static void safe_name(char *out, size_t cap, const char *in, size_t n) {
     snprintf(out, cap, "%s", *b ? b : "unnamed");
 }
 
+/* Where a download goes on our side; as: its name there, NULL the owner's. */
+static int dl_paths(struct slsk *s, struct slsk_dl *d, const char *as) {
+    const char *base = strrchr(d->path, '\\'), *dir = d->path;
+    size_t dirlen = 0;
+    if (base) {
+        for (const char *p = d->path; p < base; p++)
+            if (*p == '\\') dir = p + 1;
+        dirlen = (size_t)(base - dir);
+    }
+    base = as ? as : base ? base + 1 : d->path;
+    char folder[121], name[161], key[33] = "";
+    slsk_safe_name(folder, sizeof folder, dir, dirlen);
+    slsk_safe_name(name, sizeof name, base, strlen(base));
+    struct buf k = {
+        0}; /* two owners' files are never joined into one: the name of the part holds who, what and how long */
+    putstr(&k, d->user), putstr(&k, d->path), put64(&k, d->size);
+    if (!k.bad) md5_hex(k.p, k.n, key);
+    if (asprintf(&d->dest, "%s/%s/%s", s->outdir, folder, name) < 0) d->dest = NULL;
+    if (k.bad || asprintf(&d->part, "%s/%s/.%.16s.part", s->outdir, folder, key) < 0) d->part = NULL;
+    buf_free(&k);
+    return d->dest && d->part ? 0 : -1;
+}
+static struct slsk_dl *dl_new(struct slsk *s, const char *user, const char *path, size_t pathlen, uint64_t size) {
+    if (s->ndl == SLSK_MAX_DL || strlen(user) >= SLSK_USER_MAX) return NULL;
+    struct slsk_dl *d = calloc(1, sizeof *d);
+    if (!d) return NULL;
+    strcpy(d->user, user), d->path = strndup(path, pathlen), d->size = size;
+    if (!d->path || (size && dl_paths(s, d, NULL))) {
+        free(d->path), free(d->dest), free(d->part), free(d);
+        return NULL;
+    }
+    return s->dls[s->ndl++] = d;
+}
+static int dl_have(struct slsk *s, struct slsk_dl *d) { /* here already, from an earlier session */
+    struct stat st;
+    if (stat(d->dest, &st) || (uint64_t)st.st_size != d->size) return 0;
+    d->have = d->size;
+    dl_state(s, d, DL_DONE);
+    return 1;
+}
 struct slsk_dl *slsk_get(struct slsk *s, const char *user, const char *path, uint64_t size) {
     struct slsk_dl *d = dl_find(s, user, path);
     if (d && d->state != DL_FAILED) return d;
-    if (!d) {
-        if (s->ndl == SLSK_MAX_DL || strlen(user) >= SLSK_USER_MAX || !size || !(d = calloc(1, sizeof *d))) return NULL;
-        const char *base = strrchr(path, '\\'), *dir = path;
-        size_t dirlen = 0;
-        if (base) {
-            for (const char *p = path; p < base; p++)
-                if (*p == '\\') dir = p + 1;
-            dirlen = (size_t)(base - dir);
-        }
-        base = base ? base + 1 : path;
-        char folder[121], name[161], key[33];
-        safe_name(folder, sizeof folder, dir, dirlen);
-        safe_name(name, sizeof name, base, strlen(base));
-        struct buf k = {
-            0}; /* two owners' files are never joined into one: the name of the part holds who, what and how long */
-        putstr(&k, user), putstr(&k, path), put64(&k, size);
-        if (!k.bad) md5_hex(k.p, k.n, key);
-        strcpy(d->user, user), d->path = strdup(path);
-        if (asprintf(&d->dest, "%s/%s/%s", s->outdir, folder, name) < 0) d->dest = NULL;
-        if (k.bad || asprintf(&d->part, "%s/%s/.%.16s.part", s->outdir, folder, key) < 0) d->part = NULL;
-        buf_free(&k);
-        if (!d->path || !d->dest || !d->part) {
-            free(d->path), free(d->dest), free(d->part), free(d);
-            return NULL;
-        }
-        d->size = size;
-        s->dls[s->ndl++] = d;
-    }
+    if (!d && (!size || !(d = dl_new(s, user, path, strlen(path), size)))) return NULL;
     d->tries = 0, d->unreachable = 0, d->why[0] = 0;
-    struct stat st;
-    if (!stat(d->dest, &st) && (uint64_t)st.st_size == d->size) {
-        d->have = d->size;
-        dl_state(s, d, DL_DONE);
-        return d;
-    }
+    if (dl_have(s, d)) return d;
     dl_state(s, d, DL_CONNECTING);
     dl_start(s, d);
     return d;
+}
+struct slsk_dl *slsk_get_cover(struct slsk *s, const char *user, const char *path) {
+    const char *base = strrchr(path, '\\');
+    struct slsk_dl *d = base ? dl_new(s, user, path, (size_t)(base - path) + 1, 0) : NULL;
+    if (!d) return NULL;
+    d->cover = 1;
+    dl_state(s, d, DL_CONNECTING);
+    dl_start(s, d);
+    return d;
+}
+
+static int has_word(const char *s, size_t n, const char *w) { /* w in s, with no letter beside it */
+    size_t k = strlen(w);
+    for (size_t i = 0; i + k <= n; i++)
+        if (!strncasecmp(s + i, w, k) && !(i && isalpha((unsigned char)s[i - 1])) &&
+            !(i + k < n && isalpha((unsigned char)s[i + k])))
+            return 1;
+    return 0;
+}
+static int cover_rank(const char *name, uint32_t n, uint64_t size) { /* 0: not a front cover */
+    static const char *const NOT[] = {"back", "cd",     "disc",  "disk", "booklet",  "inlay",    "inside",
+                                      "tray", "matrix", "label", "obi",  "spectrum", "spectrals"};
+    static const char *const FRONT[] = {"cover", "folder", "front"};
+    uint32_t e = n;
+    while (e && name[e - 1] != '.') e--;
+    if (!e || size < COVER_MIN || size > COVER_MAX) return 0;
+    if (!(n - e == 3 && (!strncasecmp(name + e, "jpg", 3) || !strncasecmp(name + e, "png", 3))) &&
+        !(n - e == 4 && !strncasecmp(name + e, "jpeg", 4)))
+        return 0;
+    for (size_t i = 0; i < sizeof NOT / sizeof *NOT; i++)
+        if (has_word(name, e - 1, NOT[i])) return 0;
+    for (size_t i = 0; i < sizeof FRONT / sizeof *FRONT; i++)
+        if (has_word(name, e - 1, FRONT[i])) return strlen(FRONT[i]) == e - 1 ? 3 : 2;
+    return 1;
+}
+/* A folder's list: the cover asked for becomes a download like any other. */
+static void folder_list(struct slsk *s, struct conn *c, const uint8_t *p, size_t n) {
+    size_t len;
+    uint8_t *raw = slsk_inflate(p, n, INFLATE_CAP, &len);
+    if (!raw) return;
+    struct rd r = {raw, len, 0};
+    uint32_t dlen, best_len = 0;
+    get32(&r), getstr(&r, &dlen);
+    struct slsk_dl *d = NULL;
+    const char *best = NULL;
+    uint64_t best_size = 0;
+    int rank = 0;
+    for (uint32_t i = get32(&r); i && !r.bad; i--) {
+        const char *dir = getstr(&r, &dlen);
+        struct slsk_dl *here = NULL;
+        if (dlen && dir[dlen - 1] == '\\') dlen--;
+        for (unsigned j = 0; j < s->ndl; j++) {
+            struct slsk_dl *x = s->dls[j];
+            if (x->cover && !x->size && x->state == DL_QUEUED && !strcmp(x->user, c->user) &&
+                strlen(x->path) == dlen + 1 && !memcmp(x->path, dir, dlen))
+                here = x;
+        }
+        if (here) d = here;
+        for (uint32_t k = get32(&r); k && !r.bad; k--) {
+            uint32_t nlen, elen;
+            get8(&r);
+            const char *name = getstr(&r, &nlen);
+            uint64_t size = get64(&r);
+            getstr(&r, &elen);
+            for (uint32_t a = get32(&r); a && !r.bad; a--) get64(&r);
+            if (!here || r.bad || nlen > 255 || memchr(name, 0, nlen) || memchr(name, '\\', nlen)) continue;
+            int q = cover_rank(name, nlen, size);
+            if (q > rank || (q && q == rank && size > best_size))
+                rank = q, best = name, best_len = nlen, best_size = size;
+        }
+    }
+    char *path = NULL;
+    if (d && best && asprintf(&path, "%s%.*s", d->path, (int)best_len, best) < 0) path = NULL;
+    if (d && !path) {
+        dl_fail(s, d, "no cover in the folder");
+    } else if (d) {
+        free(d->path), d->path = path, d->size = best_size;
+        if (dl_paths(s, d, strcasecmp(path + strlen(path) - 3, "png") ? "cover.jpg" : "cover.png"))
+            dl_fail(s, d, "no memory");
+        else if (!dl_have(s, d))
+            dl_queue(s, c, d);
+    }
+    free(raw);
 }
 
 static int dl_open(struct slsk_dl *d, char *why, size_t whylen) {
@@ -512,7 +614,7 @@ static int dl_open(struct slsk_dl *d, char *why, size_t whylen) {
         close(fd);
         return -1;
     }
-    d->have = d->start = have;
+    d->have = d->start = have, d->unsynced = 0;
     return 0;
 }
 static void dl_done(struct slsk *s, struct slsk_dl *d) {
@@ -546,8 +648,13 @@ static void file_data(struct slsk *s, struct conn *c, const uint8_t *p, size_t n
         dl_fail(s, d, "cannot write the file");
         return;
     }
-    d->have += n;
-    if (d->have == d->size) dl_done(s, d);
+    d->have += n, d->unsynced += (unsigned)n;
+    if (d->have == d->size)
+        dl_done(s, d);
+    else if (d->unsynced >= SYNC_BYTES) {
+        d->unsynced = 0;
+        if (fflush(d->file) || fdatasync(fileno(d->file))) dl_fail(s, d, "cannot write the file");
+    }
 }
 /* The first four bytes of a file connection: which transfer it is. */
 static void file_begin(struct slsk *s, struct conn *c, uint32_t token) {
@@ -574,8 +681,8 @@ static void replies_free(struct slsk *s) {
         for (unsigned j = 0; j < s->replies[i].nfiles; j++) free(s->replies[i].files[j].path);
         free(s->replies[i].files);
     }
-    free(s->replies);
-    s->replies = NULL, s->nreplies = s->nfiles = 0, s->text = 0;
+    free(s->replies), free(s->folders);
+    s->replies = NULL, s->folders = NULL, s->nreplies = s->nfiles = 0, s->text = 0;
 }
 static int is_audio(const char *p, uint32_t n) {
     static const char *const EXT[] = {"mp3", "flac", "m4a",  "ogg", "opus", "wav", "ape", "wv",
@@ -587,34 +694,9 @@ static int is_audio(const char *p, uint32_t n) {
         if (strlen(EXT[i]) == n - e && !strncasecmp(EXT[i], p + e, n - e)) return 1;
     return 0;
 }
-static uint8_t *unpack(const uint8_t *in, size_t n, size_t *out_n) {
-    z_stream z = {0};
-    size_t cap = 65536;
-    uint8_t *out = malloc(cap);
-    if (!out || inflateInit(&z) != Z_OK) {
-        free(out);
-        return NULL;
-    }
-    z.next_in = (Bytef *)(uintptr_t)in, z.avail_in = (uInt)n;
-    int rc;
-    for (;;) {
-        z.next_out = out + z.total_out, z.avail_out = (uInt)(cap - z.total_out);
-        rc = inflate(&z, Z_NO_FLUSH);
-        if (rc != Z_OK || z.avail_out) break;
-        if (cap >= INFLATE_CAP) break;
-        uint8_t *p = realloc(out, cap * 2);
-        if (!p) break;
-        out = p, cap *= 2;
-    }
-    *out_n = z.total_out;
-    inflateEnd(&z);
-    if (rc == Z_STREAM_END) return out;
-    free(out);
-    return NULL;
-}
 static void search_answer(struct slsk *s, const uint8_t *p, size_t n) {
     size_t len;
-    uint8_t *raw = unpack(p, n, &len);
+    uint8_t *raw = slsk_inflate(p, n, INFLATE_CAP, &len);
     if (!raw) {
         s->stats.dropped++;
         return;
@@ -684,10 +766,37 @@ int slsk_search(struct slsk *s, const char *words) {
     msg_end(&s->srv->out, m);
     return 0;
 }
-const struct slsk_reply *slsk_search_end(struct slsk *s, unsigned *n) {
+static size_t dir_len(const char *path) {
+    const char *b = strrchr(path, '\\');
+    return b ? (size_t)(b - path) + 1 : 0;
+}
+static int better(const void *a, const void *b) {
+    const struct slsk_folder *x = a, *y = b;
+    if (x->reply->slot_free != y->reply->slot_free) return y->reply->slot_free - x->reply->slot_free;
+    if (x->reply->queued != y->reply->queued) return x->reply->queued < y->reply->queued ? -1 : 1;
+    if (x->reply->speed != y->reply->speed) return x->reply->speed > y->reply->speed ? -1 : 1;
+    if (x->reply != y->reply) return x->reply < y->reply ? -1 : 1;
+    return x->first < y->first ? -1 : x->first > y->first;
+}
+unsigned slsk_search_end(struct slsk *s, const struct slsk_folder **folders) {
+    unsigned n = 0;
     s->search_token = 0;
-    *n = s->nreplies;
-    return s->replies;
+    free(s->folders);
+    s->folders = s->nfiles ? malloc(s->nfiles * sizeof *s->folders) : NULL;
+    for (unsigned i = 0; i < s->nreplies && s->folders; i++) {
+        const struct slsk_reply *r = &s->replies[i];
+        for (unsigned j = 0; j < r->nfiles; j++) {
+            size_t len = dir_len(r->files[j].path);
+            struct slsk_folder *f = j ? &s->folders[n - 1] : NULL;
+            if (f && f->dirlen == len && !memcmp(r->files[j].path, r->files[f->first].path, len))
+                f->n++;
+            else
+                s->folders[n++] = (struct slsk_folder){r, j, 1, len};
+        }
+    }
+    if (n) qsort(s->folders, n, sizeof *s->folders, better);
+    *folders = s->folders;
+    return n;
 }
 
 /* ---- messages from users ---- */
@@ -703,11 +812,12 @@ static void peer_msg(struct slsk *s, struct conn *c, uint32_t code, struct rd r)
     if (code == 9) {
         c->answered = 1;
         search_answer(s, r.p, r.n);
+    } else if (code == 37) {
+        folder_list(s, c, r.p, r.n);
     } else if (code == 4) { /* what do you share: an empty list */
-        uint8_t zero[12] = {0}, z[64];
-        uLongf zn = sizeof z;
-        if (compress(z, &zn, zero, sizeof zero) != Z_OK) return;
-        m = msg_begin(b, 5), put(b, z, zn), msg_end(b, m);
+        static const uint8_t NONE[23] = {0x78, 1,        1,  12, 0, 0xf3,
+                                         0xff, [19] = 0, 12, 0,  1}; /* twelve zero bytes as zlib data: no folders */
+        m = msg_begin(b, 5), put(b, NONE, sizeof NONE), msg_end(b, m);
     } else if (code == 15) { /* who are you */
         m = msg_begin(b, 16);
         putstr(b, "Experimental download client on a portable music player. Shares nothing yet.");
@@ -719,7 +829,7 @@ static void peer_msg(struct slsk *s, struct conn *c, uint32_t code, struct rd r)
         uint64_t size = dir == 1 ? get64(&r) : 0;
         if (path && !r.bad) {
             struct slsk_dl *d = dir == 1 ? dl_find(s, c->user, path) : NULL;
-            int ok = d && d->state <= DL_READY;
+            int ok = d && d->size && d->state <= DL_READY;
             m = msg_begin(b, 41);
             put32(b, token), put8(b, (unsigned)ok);
             if (!ok) putstr(b, dir != 1 ? "File not shared." : d && d->state == DL_DONE ? "Complete" : "Cancelled");
@@ -933,7 +1043,9 @@ static void conn_readable(struct slsk *s, struct conn *c) {
             continue;
         }
         put(&c->in, s->chunk, (size_t)n);
-        if (c->in.bad)
+        size_t held = 0;
+        for (unsigned j = 0; j < s->nconn; j++) held += s->conns[j]->server ? 0 : s->conns[j]->in.cap;
+        if (c->in.bad || (!c->server && held > PEER_BUF_TOTAL))
             c->dead = 1;
         else
             conn_input(s, c);
@@ -997,6 +1109,8 @@ static void timers(struct slsk *s) {
             dl_start(s, d);
         else if (d->state == DL_READY && s->now - d->t_state > STALL_MS)
             dl_retry(s, d, "the file connection never came");
+        else if (d->state == DL_QUEUED && !d->size && s->now - d->t_state > LIST_MS)
+            dl_fail(s, d, "the folder was not listed");
         else if (d->state == DL_QUEUED && s->now - d->t_place > 60000) {
             struct conn *c = peer_conn(s, d->user);
             d->t_place = s->now;

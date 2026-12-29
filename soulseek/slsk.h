@@ -2,7 +2,7 @@
  *
  * MIT licence (see LICENSE). Written from the Nicotine+ project's protocol description (doc/SLSKPROTOCOL.md); no code of it is used.
  *
- * One thread, one poll loop, no output of its own: the caller runs slsk_step and hears about changes through the event function. Needs POSIX sockets and zlib only.
+ * One thread, one poll loop, no output of its own: the caller runs slsk_step and hears about changes through the event function. Needs POSIX sockets only.
  */
 #pragma once
 
@@ -37,6 +37,12 @@ struct slsk_reply { /* one user's answer to the search */
     unsigned nfiles;
 };
 
+struct slsk_folder { /* files first .. first + n - 1 of one user's answer: all in one folder */
+    const struct slsk_reply *reply;
+    unsigned first, n;
+    size_t dirlen; /* bytes of the folder in their paths, the last '\\' included */
+};
+
 enum slsk_state { DL_CONNECTING, DL_QUEUED, DL_READY, DL_ACTIVE, DL_DONE, DL_FAILED };
 
 struct slsk_dl {
@@ -48,8 +54,11 @@ struct slsk_dl {
     uint32_t token, place; /* place: in the owner's queue, 0 not told */
     int tries;
     char why[96]; /* DL_FAILED: the reason */
+    int cover; /* the folder's cover picture: path ends in '\\' and size is 0 until the owner has listed the folder */
     int unreachable; /* DL_FAILED because no connection could be made */
     uint64_t t_state, t_place, t_retry; /* ms */
+    uint64_t t_ms; /* how long the state before this one lasted: at DL_DONE the transfer */
+    unsigned unsynced;
     void *file, *conn;
 };
 
@@ -76,13 +85,21 @@ int slsk_step(struct slsk *s, int timeout_ms, int extra_fd); /* 1: extra_fd is r
 
 int slsk_search(struct slsk *s,
                 const char *words); /* drops the earlier results; -1: not logged in, or too soon after the last */
-const struct slsk_reply *
-slsk_search_end(struct slsk *s,
-                unsigned *n); /* takes no more answers; the results stay valid until the next slsk_search */
+unsigned slsk_search_end(
+    struct slsk *s,
+    const struct slsk_folder **
+        folders); /* takes no more answers: how many folders, the best to download from first; valid until the next slsk_search */
 
 struct slsk_dl *slsk_get(struct slsk *s, const char *user, const char *path,
                          uint64_t size); /* NULL: the list is full or no memory */
+struct slsk_dl *
+slsk_get_cover(struct slsk *s, const char *user,
+               const char *path); /* the cover in the folder of a song's path, as cover.jpg or .png beside it */
 struct slsk_dl *slsk_downloads(struct slsk *s, unsigned i); /* NULL past the last */
 const struct slsk_stats *slsk_stats(const struct slsk *s);
 
+void slsk_safe_name(char *out, size_t cap, const char *in,
+                    size_t n); /* a name from outside as one path component, for FAT too */
+uint8_t *slsk_inflate(const uint8_t *in, size_t n, size_t cap,
+                      size_t *out_n); /* NULL: not zlib data, or longer than cap */
 void slsk_clean(char *out, size_t cap, const char *in); /* printable UTF-8: control and invalid bytes become '?' */

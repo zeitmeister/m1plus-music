@@ -30,19 +30,22 @@ static int wt_line(const char *path, char *b, int n) {
     return len;
 }
 
-/* 1 while thttpd runs. */
-int wifits_setting(void) {
+/* 1 while the process whose pid is in pidfile runs under the name comm. */
+int proc_running(const char *pidfile, const char *comm) {
     char b[24], path[32];
     int i, pid = 0;
-    if (wt_line(WT_PIDFILE, b, sizeof b) < 1) return 0;
+    if (wt_line(pidfile, b, sizeof b) < 1) return 0;
     for (i = 0; b[i]; i++) {
         if (b[i] < '0' || b[i] > '9' || i > 7) return 0;
         pid = pid * 10 + (b[i] - '0');
     }
     if (pid <= 1) return 0;
     snprintf(path, sizeof path, "/proc/%d/comm", pid);
-    return wt_line(path, b, sizeof b) == 6 && strcmp(b, "thttpd") == 0;
+    return wt_line(path, b, sizeof b) > 0 && strcmp(b, comm) == 0;
 }
+
+/* 1 while thttpd runs. */
+int wifits_setting(void) { return proc_running(WT_PIDFILE, "thttpd"); }
 
 /* Start or stop the server: the new state. */
 int wifits_toggle(void) {

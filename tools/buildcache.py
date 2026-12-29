@@ -68,7 +68,7 @@ FORMAT = 3
 
 def versions():
     out = [f'format {FORMAT}', sys.version]
-    for d in ('pillow', 'fonttools', 'pyelftools', 'capstone', 'unicorn'):
+    for d in ('pillow', 'fonttools', 'pyelftools', 'capstone', 'unicorn', 'ziglang'):
         try: out.append(f'{d}={md.version(d)}')
         except md.PackageNotFoundError: out.append(f'{d}=none')
     return H(*out)

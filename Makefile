@@ -6,6 +6,7 @@ VOLUME ?= /Volumes/Music
 CLANG_FORMAT ?= $(if $(LLVM_BIN),$(LLVM_BIN)/clang-format,$(or $(wildcard /opt/homebrew/opt/llvm/bin/clang-format),clang-format))
 C_SOURCES := $(shell git ls-files 'patch/*.c' 'patch/*.h' 'soulseek/*.c' 'soulseek/*.h')
 SLSK_CFLAGS = -std=gnu11 -O2 -g -Wall -Wextra -Wshadow
+SLSK_ENGINE = soulseek/slsk.c soulseek/inflate.c soulseek/tags.c soulseek/sort.c
 
 .PHONY: soulseek soulseek-test help setup doctor test dev preview flash lastfm check accept publish clean format format-check lint
 help:
@@ -56,8 +57,12 @@ lint:
 	$(UV) run --locked ruff check
 soulseek:
 	mkdir -p work/soulseek
-	$(CC) $(SLSK_CFLAGS) -o work/soulseek/slsk soulseek/slsk.c soulseek/main.c -lz
+	$(CC) $(SLSK_CFLAGS) -o work/soulseek/slsk $(SLSK_ENGINE) soulseek/main.c
+SLSK_ASAN = $(CC) $(SLSK_CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all
 soulseek-test:
 	mkdir -p work/soulseek
-	$(CC) $(SLSK_CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -o work/soulseek/slsk-asan soulseek/slsk.c soulseek/main.c -lz
-	$(RUN) test/soulseek.py work/soulseek/slsk-asan
+	$(SLSK_ASAN) -o work/soulseek/slsk-asan $(SLSK_ENGINE) soulseek/main.c
+	$(SLSK_ASAN) -o work/soulseek/device-asan $(SLSK_ENGINE) soulseek/device.c
+	$(SLSK_ASAN) -o work/soulseek/inflate-asan soulseek/inflate.c test/soulseek_inflate.c
+	$(SLSK_ASAN) -o work/soulseek/sort-asan $(SLSK_ENGINE) test/soulseek_sort.c
+	$(RUN) test/soulseek.py work/soulseek/slsk-asan work/soulseek/device-asan work/soulseek/inflate-asan work/soulseek/sort-asan

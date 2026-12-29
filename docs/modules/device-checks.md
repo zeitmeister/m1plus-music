@@ -15,6 +15,7 @@ in [history](../history.md); feature modules retain their detailed edge cases.
 | UI-03 | Pull-down over the main menu: pull down over the first row slowly and fast, default and custom order; rows stay behind the dialog and after it closes. Lock/unlock with a custom order shows no default-order frame. Main Menu arrows and switches work; the menu scrolls |
 | INPUT-01 | Tap, slow drag, flick, drag out-and-back, abort and catch a coasting list; scrolling must not open/play a row |
 | WIFI-01 | Wi-Fi Transfer while a track plays: playback continues, the address shows, uploads land; no dropouts during large uploads (also hi-res); Back stops the server. [Details](wifitransfer.md) |
+| SLSK-01 | Soulseek Test (Settings > Developer) with music playing and with the screen off: no dropouts, the log ends with `---- end`, the files play. [Details](soulseek.md) |
 | WIFI-02 | Settings > Wi-Fi Transfer: the switch starts the server, the note shows the address, uploads work from other pages while playing; the pull-down swipe still works; off stops it; the state survives leaving Settings and is off after a reboot; stock's page Back turns it off. [Details](wifitransfer.md) |
 | CAP-01 | Confirm/cancel a screenshot, leave the page, check indicator and captured colours; test missing/full card |
 

@@ -58,7 +58,8 @@ enum {
     ACT_VTHSET = 41,
     ACT_CLEARCACHE = 42,
     ACT_CCLIST = 43,
-    ACT_WIFITS = 44
+    ACT_WIFITS = 44,
+    ACT_SLSK = 45
 };
 
 extern void shot_start(void); /* patch/shot.c: the Screenshot row: confirm, 5 s countdown, capture; or cancel */
@@ -275,7 +276,7 @@ struct swctx {
     void *img;
     void *note; /* Wi-Fi Transfer: the label of the note under it (pod_note0_t of the Settings page) */
 };
-static struct swctx sw_slot[9] __attribute__((section(".scratch")));
+static struct swctx sw_slot[10] __attribute__((section(".scratch")));
 
 static void switch_show(void *img, int on) {
     if (img) image_base_set_image(img, on ? "sset_on" : "sset_off");
@@ -306,6 +307,7 @@ static int switch_state(int action) {
            : action == ACT_PCSEARCH ? pcsearch_setting()
            : action == ACT_BATTPCT  ? battpct_setting()
            : action == ACT_WIFITS   ? wifits_setting()
+           : action == ACT_SLSK     ? slsk_setting()
                                     : coverflow_landscape();
 }
 
@@ -321,6 +323,7 @@ static int on_switch(void *ctx, void *e) {
          : s->action == ACT_PCSEARCH ? pcsearch_toggle()
          : s->action == ACT_BATTPCT  ? battpct_toggle()
          : s->action == ACT_WIFITS   ? wifits_toggle()
+         : s->action == ACT_SLSK     ? slsk_toggle()
                                      : coverflow_landscape_toggle(); /* -1: not saved, unchanged */
     if (on >= 0) switch_show(s->img, on);
     if (s->action == ACT_WIFITS && on >= 0) wifits_note(s->note, on);
@@ -339,6 +342,7 @@ static void bind_switch(void *win, unsigned i, const struct pod_row *row) {
             : row->action == ACT_PCSEARCH ? 6
             : row->action == ACT_BATTPCT  ? 7
             : row->action == ACT_WIFITS   ? 8
+            : row->action == ACT_SLSK     ? 9
                                           : 0;
     snprintf(name, sizeof name, "pod_switch%u", i);
     sw_slot[k].action = row->action;
@@ -469,7 +473,8 @@ static void page_refresh(void *win, const struct pod_page *page) {
         int kind = row_value(row);
         if (row->action == ACT_STARTUP || row->action == ACT_LANDSCAPE || row->action == ACT_SHELF ||
             row->action == ACT_DAILY || row->action == ACT_KB_EN || row->action == ACT_KB_ZH ||
-            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT || row->action == ACT_WIFITS) {
+            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT || row->action == ACT_WIFITS ||
+            row->action == ACT_SLSK) {
             int on = switch_state(row->action);
             snprintf(name, sizeof name, "pod_switch%d", i);
             switch_show(widget_lookup(win, name, 1), on);
@@ -563,7 +568,8 @@ static int open_page(int index, int as_home) {
         const struct pod_row *row = &page->rows[i];
         if (row->action == ACT_STARTUP || row->action == ACT_LANDSCAPE || row->action == ACT_SHELF ||
             row->action == ACT_DAILY || row->action == ACT_KB_EN || row->action == ACT_KB_ZH ||
-            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT || row->action == ACT_WIFITS)
+            row->action == ACT_PCSEARCH || row->action == ACT_BATTPCT || row->action == ACT_WIFITS ||
+            row->action == ACT_SLSK)
             bind_switch(win, i, row), refresh = 1;
         else {
             if (row->action != ACT_INFO) pod_bind(win, row->name, on_row, row); /* an information row takes no tap */
