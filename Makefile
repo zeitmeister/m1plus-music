@@ -4,9 +4,10 @@ RUN = $(UV) run --locked python -I
 BUILD ?= latest
 VOLUME ?= /Volumes/Music
 CLANG_FORMAT ?= $(if $(LLVM_BIN),$(LLVM_BIN)/clang-format,$(or $(wildcard /opt/homebrew/opt/llvm/bin/clang-format),clang-format))
-C_SOURCES := $(shell git ls-files 'patch/*.c' 'patch/*.h')
+C_SOURCES := $(shell git ls-files 'patch/*.c' 'patch/*.h' 'soulseek/*.c' 'soulseek/*.h')
+SLSK_CFLAGS = -std=gnu11 -O2 -g -Wall -Wextra -Wshadow
 
-.PHONY: help setup doctor test dev preview flash lastfm check accept publish clean format format-check lint
+.PHONY: soulseek soulseek-test help setup doctor test dev preview flash lastfm check accept publish clean format format-check lint
 help:
 	@echo 'make setup                  Sync the uv environment (Python 3.15)'
 	@echo 'make doctor                 Check inputs, toolchain and native emulator'
@@ -15,6 +16,8 @@ help:
 	@echo 'make preview [BUILD=latest] Preview that dev build'
 	@echo 'make flash [BUILD=latest]   Copy the tested dev package to the card'
 	@echo 'make lastfm [OFF=1]         Sign the card in to Last.fm (scrobbling), or out'
+	@echo 'make soulseek                Build the Soulseek test client for this PC (work/soulseek/slsk)'
+	@echo 'make soulseek-test           Test it against a fake server, with sanitizers'
 	@echo 'make check                  Full release + restore integration check'
 	@echo 'make accept                 Integration-only golden acceptance'
 	@echo 'make publish [PUBLISH=1]    Upload the golden package as a draft GitHub release named VERSION'
@@ -51,3 +54,10 @@ format-check:
 	$(CLANG_FORMAT) --dry-run --Werror $(C_SOURCES)
 lint:
 	$(UV) run --locked ruff check
+soulseek:
+	mkdir -p work/soulseek
+	$(CC) $(SLSK_CFLAGS) -o work/soulseek/slsk soulseek/slsk.c soulseek/main.c -lz
+soulseek-test:
+	mkdir -p work/soulseek
+	$(CC) $(SLSK_CFLAGS) -fsanitize=address,undefined -fno-sanitize-recover=all -o work/soulseek/slsk-asan soulseek/slsk.c soulseek/main.c -lz
+	$(RUN) test/soulseek.py work/soulseek/slsk-asan

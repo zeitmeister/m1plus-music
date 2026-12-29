@@ -21,6 +21,7 @@ for commands, [UI](ui.md) for layout/assets, and [history](history.md) for recor
 | [Wi-Fi Transfer](modules/wifitransfer.md) | The stock web upload server without stopping playback, and its background switch |
 | [Safety](modules/safety.md) | Allowed entry points and required invariants |
 | [Validation](modules/validation.md) | Test boundaries and what they prove |
+| [Soulseek test client](modules/soulseek.md) | A PC command-line client; not part of the firmware |
 | [q2-pod comparison](modules/q2pod.md) | Corresponding mechanisms and platform differences |
 
 ## Features
