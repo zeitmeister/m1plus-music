@@ -1,6 +1,7 @@
-# Soulseek test client
+# Soulseek
 
-A small Soulseek client: a command line for the PC, and an unattended test program on the player.
+Search and download music on the player: a page, and a background program that does the network work. The same
+engine has a command line for the PC.
 
 | File | Contents |
 |---|---|
@@ -9,11 +10,12 @@ A small Soulseek client: a command line for the PC, and an unattended test progr
 | `soulseek/tags.c`, `tags.h` | Artist, album and title of FLAC, Ogg, ID3v2 (MP3, WAV, AIFF, DSF), MP4 and APE tags |
 | `soulseek/sort.c` | Finished files into `ARTIST/ALBUM/` |
 | `soulseek/main.c` | The PC command line |
-| `soulseek/device.c` | The player's program |
-| `patch/soulseek.c` | The switch and the standby tick |
+| `soulseek/device.c` | The player's background program |
+| `patch/soulseek.c`, `soulseek.h` | The page and the standby tick |
+| `tools/pod_ui.py` `build_soulseek_page` | The page's asset, `m1plus_soulseek` |
 | `tools/mod_slsk.py` | Compiles the player's program into the rootfs |
 | `test/soulseek.py`, `test/soulseek_inflate.c`, `test/soulseek_sort.c` | A fake server and fake users on loopback; hostile and random input under ASan/UBSan |
-| `test/pod/soulseek.py` | The switch and the tick |
+| `test/pod/soulseek.py` | The page and the tick |
 
 `make soulseek` builds `work/soulseek/slsk`; `make soulseek-test` runs the tests. PC downloads go to
 `out/soulseek/<album folder>/` (`-o` changes it), as `.part` files until they are complete.
@@ -48,37 +50,51 @@ tag; files without one, the cover among them, join the only album there is.
 - **Files:** never overwritten. A song whose file name or title the album already has stays in the download
   folder. So does an album without an artist, a choice or an album tag. ID3v1 is not read (it cuts names).
 
-On the PC `-m LIBRARY` turns it on and `artist N` answers the question. On the player it runs by itself, into
-`/mnt/mmc/music` (`library=` changes it, empty turns it off); nobody is asked, unclear albums stay in
-`Soulseek/` and the log lists the choices.
+On the PC `-m LIBRARY` turns it on and `artist N` answers the question. On the player the page asks; the library is
+`/mnt/mmc/music` (`library=` changes it, empty turns sorting off). Unanswered albums stay in `Soulseek/` and are
+offered again when the program next starts.
 
-## On the player
+## The page
+
+Menu item 22 (`n`), hidden from the menu by default and in Extras > Library. Back goes one level up. The page's own
+texts are English in every language.
+
+- **Downloads:** the search button, the way back to the last results, and every download with its progress, queue place or result.
+- **Results:** one row per album. The same album (songs, lengths, format, quality) of several users is one row; a
+  free slot comes first, then queue and speed, the format of `format=` before the others. At most 60.
+- **Album:** its songs. The pill takes all of them with the cover, a tap on a song that one.
+- **Download:** its figures; Cancel or Remove, Other User or Try Again.
+- **Which artist?:** the choices of an album whose artist is not clear.
+
+## The background program
 
 The program has to be built for `mips32r2+nan2008`: the kernel does not start one whose ELF header lacks the
 mark (V2.1zREKRAAAP: no process, no log). QEMU shows it only with `QEMU_CPU=P5600`; `mod_slsk.py` checks the header.
 
-Settings > Developer > **Soulseek Test** starts `/usr/bin/m1plus-slsk`, a static program and a process of its
-own; a second tap ends it. It never starts by itself. It reads `soulseek.txt` in the card's root:
+The page starts `/usr/bin/m1plus-slsk`, a static program and a process of its own. It never starts by itself. It reads
+`soulseek.txt` in the card's root:
 
 ```
 user=NAME
 password=PASSWORD
-search=artist album
-search=another one
+library=/mnt/mmc/music
 format=flac
-files=3
 ```
 
-Up to 8 `search` lines. `format` (optional) takes only folders of that type; `files` (3) is the most taken of
-a folder; `library` is explained above. For each search it takes the best folder: free slot first, then queue and speed. When every
-file of a folder fails it takes the next, three at most. Files go to `/mnt/mmc/Soulseek/` and from there into the library, the log to
-`/mnt/mmc/soulseek-log.txt`, with memory, CPU, speed and battery every 30 s. The password is plain text on the
-card and never in the log. It ends by itself when done, after an hour, or when the card is gone.
+`library` and `format` are optional; other lines are ignored. The password is plain text on the card and never in the log
+(`/mnt/mmc/soulseek-log.txt`). Page and program talk through files in `/run/m1plus-slsk`: `cmd` is a FIFO of
+command lines, `state`, `results` and `files` are renamed into place; `device.c` describes the lines. The page
+never waits for the program.
 
+- **End:** 20 s after the page's last sign of life when nothing is left to download, or ten minutes after that when the
+  connection stays away.
+- **Another user:** taken by itself when one refuses, fails or sends nothing for `stall` (180 s); slow is not a
+  reason. A lost server connection is made again and the downloads go on.
+- **USB storage and card removal:** it closes its files and ends within a second, and unmounts the card, because
+  stock's own `umount` fails while a file is open. The unfinished files stay as `.part`; asking the same user for them again goes on from there.
 - It runs at nice 10 and is the kernel's first choice when memory runs out.
 - While it runs the status bar's tick (`bp_capacity`) sets the standby and auto power-off countdowns
   again; the screen goes off as usual.
-- Switch it off before USB storage mode: an unfinished file is open on the card.
 - New files show in the library after Update Library.
 
 ## Limits
@@ -86,7 +102,7 @@ card and never in the log. It ends by itself when done, after an hour, or when t
 One search holds 4000 audio files (500 of one user) and 1 MiB of paths; 96 connections, 48 of them for
 search answers; a message from a user is at most 256 KiB, 2 MiB unpacked, and all unfinished ones together
 4 MiB. Longer server messages (the room list) are skipped unread. Private and loopback addresses are never
-dialled (`-T`, `local=1` allow them for the tests).
+dialled (`-T`, `local=1` allow them for the tests). Twelve downloads are shown at a time.
 
 ## Source and validation
 
@@ -98,4 +114,4 @@ no code of it is used. The tests also run against the player's binaries under QE
 tried in time. The waits for dead and silent users were shortened after that run. Search, download and
 sorting of two albums of one artist worked on the real network. On the player (V2.1zREKRAAAQ, music playing):
 26 of 26 files of two albums, sorted, one with its cover; up to 3 MB/s, under 1 MB of memory, 6% CPU at most, no
-dropouts heard. Battery use is not measured.
+dropouts heard. That was the program before the page. The page (V2.1zREKRAAAS): search, download and sorting worked on the player; a USB handover during a download is not checked there. Battery use is not measured.

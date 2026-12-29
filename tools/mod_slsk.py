@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""The Soulseek test program: /usr/bin/m1plus-slsk, built from soulseek/ (docs/modules/soulseek.md "On the player").
+"""The Soulseek program: /usr/bin/m1plus-slsk, built from soulseek/ (docs/modules/soulseek.md "On the player").
 
 A static program for the player's processor, compiled with the pinned ziglang package (clang with musl libc), so it
-depends on nothing in the firmware. patch/soulseek.c starts it from Settings > Developer.
+depends on nothing in the firmware. The Soulseek page (patch/soulseek.c) starts it.
 
 Usage: mod_slsk.py SRC_WORKDIR OUT_WORKDIR SOURCE_SHA     (OUT == SRC edits in place; SOURCE_SHA keys the build cache)
 """

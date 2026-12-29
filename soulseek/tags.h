@@ -27,6 +27,9 @@ struct slsk_album { /* files of one download that belong to one album */
 };
 unsigned slsk_albums(const char *const *files, unsigned n, struct slsk_album **out); /* how many; free *out */
 
+int slsk_same(const char *a,
+              const char *b); /* the names mean the same: without case, accents, punctuation, a leading "The" */
+
 /* Moves the files to library/artist/album/, into folders that are there already when the names match, and never over a file. say hears what happened. Returns how many moved. */
 unsigned slsk_place(const char *library, const struct slsk_album *a, const char *artist,
                     void (*say)(void *ctx, const char *text), void *ctx);

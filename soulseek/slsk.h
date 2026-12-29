@@ -95,6 +95,10 @@ struct slsk_dl *slsk_get(struct slsk *s, const char *user, const char *path,
 struct slsk_dl *
 slsk_get_cover(struct slsk *s, const char *user,
                const char *path); /* the cover in the folder of a song's path, as cover.jpg or .png beside it */
+void slsk_forget(
+    struct slsk *s,
+    struct slsk_dl
+        *d); /* ends a download and takes it off the list; an incomplete file is deleted. Not from the event function */
 struct slsk_dl *slsk_downloads(struct slsk *s, unsigned i); /* NULL past the last */
 const struct slsk_stats *slsk_stats(const struct slsk *s);
 

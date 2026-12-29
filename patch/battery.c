@@ -93,7 +93,7 @@ int bp_capacity(void) {
         if (bp.state == 0) bp.state = bp_read_setting() ? 2 : 1;
         if (bp.state == 2) pct = bp_gauge();
         lf_tick(); /* Last.fm scrobbling (patch/scrobble.c): this tick runs on every page, the screen off too */
-        slsk_tick(); /* the Soulseek test program (patch/soulseek.c) */
+        slsk_tick(); /* the Soulseek program (patch/soulseek.c) */
     }
     if (pct < 0 && !bp.shown) return cap; /* off and nothing to hide: stock, no lookups */
     if (pct >= 0) {

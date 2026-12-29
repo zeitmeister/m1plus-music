@@ -1283,5 +1283,18 @@ void slsk_close(struct slsk *s) {
     if (s->lfd >= 0) close(s->lfd);
     free(s->user), free(s->password), free(s->outdir), free(s);
 }
+void slsk_forget(struct slsk *s, struct slsk_dl *d) {
+    unsigned i = 0;
+    while (i < s->ndl && s->dls[i] != d) i++;
+    if (i == s->ndl) return;
+    memmove(s->dls + i, s->dls + i + 1, (--s->ndl - i) * sizeof *s->dls);
+    dl_detach(d);
+    if (d->state != DL_DONE && d->part) {
+        char *slash = strrchr(d->part, '/');
+        unlink(d->part);
+        *slash = 0, rmdir(d->part); /* its folder, when nothing else is in it */
+    }
+    free(d->path), free(d->dest), free(d->part), free(d);
+}
 struct slsk_dl *slsk_downloads(struct slsk *s, unsigned i) { return i < s->ndl ? s->dls[i] : NULL; }
 const struct slsk_stats *slsk_stats(const struct slsk *s) { return &s->stats; }

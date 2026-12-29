@@ -62,7 +62,7 @@ static void fold(char *out, size_t cap, const char *in) {
     }
     out[o] = 0;
 }
-static int same(const char *a, const char *b) {
+int slsk_same(const char *a, const char *b) {
     char x[TAG_MAX + 60], y[TAG_MAX + 60];
     if (!strcasecmp(a, b)) return 1;
     fold(x, sizeof x, a), fold(y, sizeof y, b);
@@ -85,7 +85,7 @@ static void main_artist(char *a) { /* "X feat. Y" is X */
 
 static void choice(struct slsk_album *a, const char *name) {
     for (unsigned i = 0; i < a->nchoices; i++)
-        if (same(a->choices[i], name)) return;
+        if (slsk_same(a->choices[i], name)) return;
     if (name[0] && a->nchoices < ALBUM_CHOICES) snprintf(a->choices[a->nchoices++], TAG_MAX, "%s", name);
 }
 unsigned slsk_albums(const char *const *files, unsigned n, struct slsk_album **out) {
@@ -98,7 +98,7 @@ unsigned slsk_albums(const char *const *files, unsigned n, struct slsk_album **o
             if ((t[i].album[0] == 0) != pass) continue;
             struct slsk_album *to = NULL;
             for (unsigned j = 0; j < na && !to; j++)
-                if (pass ? named == 1 || !a[j].album[0] : same(a[j].album, t[i].album)) to = &a[j];
+                if (pass ? named == 1 || !a[j].album[0] : slsk_same(a[j].album, t[i].album)) to = &a[j];
             if (!to) {
                 struct slsk_album *g = realloc(a, (na + 1) * sizeof *a);
                 if (!g) break;
@@ -127,7 +127,7 @@ unsigned slsk_albums(const char *const *files, unsigned n, struct slsk_album **o
                 else if (!who[w][0])
                     snprintf(who[w], TAG_MAX, "%s", v[w]);
                 else
-                    agree[w] &= same(who[w], v[w]);
+                    agree[w] &= slsk_same(who[w], v[w]);
             }
             choice(b, x->albumartist);
         }
@@ -159,7 +159,7 @@ static char *folder(const char *dir, const char *name, int *made) {
     DIR *d = opendir(dir);
     if (!d) return NULL;
     for (struct dirent *e; (e = readdir(d));) {
-        int r = !strcmp(e->d_name, want) ? 3 : !strcasecmp(e->d_name, want) ? 2 : same(e->d_name, name) ? 1 : 0;
+        int r = !strcmp(e->d_name, want) ? 3 : !strcasecmp(e->d_name, want) ? 2 : slsk_same(e->d_name, name) ? 1 : 0;
         struct stat st;
         if (e->d_name[0] == '.' || r <= rank || strlen(e->d_name) >= sizeof best) continue;
         if (fstatat(dirfd(d), e->d_name, &st, 0) || !S_ISDIR(st.st_mode)) continue;
@@ -204,7 +204,7 @@ __attribute__((format(printf, 3, 4))) static void tell(void (*say)(void *, const
 }
 unsigned slsk_place(const char *library, const struct slsk_album *a, const char *artist,
                     void (*say)(void *ctx, const char *text), void *ctx) {
-    unsigned moved = 0, kept = 0;
+    unsigned moved = 0;
     int made = 0, made_artist = 0;
     struct titles have = {0};
     if (!a->album[0] || !artist[0]) {
@@ -229,14 +229,14 @@ unsigned slsk_place(const char *library, const struct slsk_album *a, const char 
         struct slsk_tags t;
         int dup = 0, err = 0;
         slsk_tags_read(a->files[i], &t);
-        for (unsigned j = 0; j < have.n && t.title[0]; j++) dup |= same(have.t[j], t.title);
+        for (unsigned j = 0; j < have.n && t.title[0]; j++) dup |= slsk_same(have.t[j], t.title);
         if (asprintf(&to, "%s/%s", dir, b ? b + 1 : a->files[i]) < 0) continue;
         dup |= !access(to, F_OK);
         if (!dup && rename(a->files[i], to)) err = errno;
         slsk_clean(name, sizeof name, b ? b + 1 : a->files[i]);
         if (dup) tell(say, ctx, "%s: the album has it already, left where it is", name);
         if (err) tell(say, ctx, "%s: cannot move it: %s", name, strerror(err));
-        moved += !dup && !err, kept += dup || err;
+        moved += !dup && !err;
         free(to);
     }
     int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
@@ -247,8 +247,8 @@ unsigned slsk_place(const char *library, const struct slsk_album *a, const char 
                      : "");
     if (made && !moved) rmdir(dir);
     if (made_artist && !moved) rmdir(adir);
-    if (!kept && a->nfiles) { /* the download's own folder, when that was all of it */
-        char *from = strdup(a->files[0]), *s = from ? strrchr(from, '/') : NULL;
+    for (unsigned i = 0; i < a->nfiles; i++) { /* the downloads' own folders, once they are empty */
+        char *from = strdup(a->files[i]), *s = from ? strrchr(from, '/') : NULL;
         if (s) *s = 0, rmdir(from);
         free(from);
     }

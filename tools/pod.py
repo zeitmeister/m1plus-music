@@ -755,7 +755,7 @@ LIBC = {
     # Podcast network (patch/pcnet.c): the libcurl easy interface, already imported by demo (stock's curl_init)
     'curl_global_init': ('int', 'long'), 'curl_easy_init': ('void *', 'void'), 'curl_easy_setopt': ('int', 'void *, int, ...'),
     'curl_easy_perform': ('int', 'void *'), 'curl_easy_getinfo': ('int', 'void *, int, ...'), 'curl_easy_cleanup': ('void', 'void *'),
-    'system': ('int', 'const char *'),   # the Soulseek test program (patch/soulseek.c), as stock's switch_wifitransport calls it
+    'system': ('int', 'const char *'),   # the Soulseek program (patch/soulseek.c), as stock's switch_wifitransport calls it
     'pthread_detach': ('int', 'unsigned long'), 'sleep': ('unsigned', 'unsigned'),
     'lseek': ('long', 'int, long, int'),   # Podcast downloads (patch/pcnet.c): the size of a .part file, lseek(fd, 0, SEEK_END)
     # Podcast cover shrink (patch/pccover.c): demo's own libjpeg 7 (stock's picture decoder / encoder at 0x5dd5ec, 0x5de554 call the same ones), and _setjmp for its error exit (JPEG_PINS)

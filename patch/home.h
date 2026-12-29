@@ -165,9 +165,8 @@ extern int
 battpct_setting(void); /* patch/battery.c: Settings > Home Screen > Battery Percentage: 1 on, 0 off (the default) */
 extern int battpct_toggle(void); /* flip it, saved atomically; the new state, or -1 when it could not be saved */
 extern int proc_running(const char *pidfile, const char *comm); /* patch/wifits.c */
-extern int slsk_setting(void); /* patch/soulseek.c: Settings > Developer > Soulseek Test: 1 while the program runs */
-extern int slsk_toggle(void); /* start or stop it; the new state */
-extern void slsk_tick(void); /* the status bar's 1 s tick: no standby while it runs */
+extern void
+slsk_tick(void); /* patch/soulseek.c, the status bar's 1 s tick: no standby while the Soulseek program runs */
 extern int wifits_setting(void); /* patch/wifits.c: Settings > Wi-Fi Transfer: 1 while stock's thttpd runs */
 extern int wifits_toggle(void); /* start or stop it; the new state */
 extern void wifits_note(void *note,

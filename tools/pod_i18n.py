@@ -71,9 +71,8 @@ def _t(key, *texts, **by):
 
 #       zh_CN    zh_HK    ja_JP    ko_KR    fr_FR    ge_DE    sp_ES    it_IT    th_TH    po_PL    ru_RU    uk_UK
 TEXT = dict([
-    # Settings > Developer > Soulseek Test (patch/soulseek.c): a developer's test, not translated
-    _t('Soulseek Test', *['Soulseek Test'] * len(_L)),
-    _t('Runs soulseek.txt from the card', *['Runs soulseek.txt from the card'] * len(_L)),
+    # The Soulseek page (patch/soulseek.c): a name; the page's own texts are English in every language
+    _t('Soulseek', *['Soulseek'] * len(_L)),
     _t('Appearance', '外观', '外觀', '外観', '화면 모드', 'Apparence', 'Darstellung',
        'Apariencia', 'Aspetto', 'รูปแบบหน้าจอ', 'Wygląd', 'Оформление', 'Вигляд'),
     _t('Light', '浅色', '淺色', 'ライト', '밝게', 'Clair', 'Hell',

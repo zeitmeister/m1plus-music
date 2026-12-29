@@ -66,8 +66,12 @@ class World:
     def send(self, b):
         with self.lock: self.conn.sendall(b)
 
+    def again(self): self.conn.shutdown(socket.SHUT_RDWR)   # the server restarts
     def serve(self):
-        self.conn, _ = self.sock.accept()
+        while True: self.session(self.sock.accept()[0])
+
+    def session(self, conn):
+        self.conn = conn
         try:
             while True:
                 r = Rd(recv_msg(self.conn)); code = r.u32()
@@ -157,6 +161,7 @@ class User:
             r = Rd(recv_msg(s)); code = r.u32()
             if code == 43:
                 path = r.str()
+                if 'silent' in self.kw: continue
                 if 'deny' in self.kw: s.sendall(msg(50, st(path) + st(self.kw['deny'])))
                 else:
                     s.sendall(msg(44, st(path) + u32(7)))
@@ -186,7 +191,9 @@ class User:
             off = struct.unpack('<Q', exact(s, 8))[0]
             self.offsets.append(off)
             cut = self.kw.pop('cut', None)
-            s.sendall(data[off:cut])
+            if self.kw.pop('slow', None):
+                for i in range(off, len(data), 50_000): s.sendall(data[i:i + 50_000]); time.sleep(.1)
+            else: s.sendall(data[off:cut])
             if cut: s.close()
             else: s.settimeout(10), s.recv(1)  # the downloader closes
         except (EOFError, OSError): pass
@@ -330,37 +337,136 @@ def hostile_tests(d):
     check('random bytes survived', rc == 0 and tree(os.path.join(d, 'fuzz')) == ['A/1.mp3'], o)
 
 
-def device_tests(d):
-    def go(name, w, conf, during=None):
-        base = os.path.join(d, name); os.mkdir(base)
-        paths = [os.path.join(base, x) for x in ('conf', 'log', 'music', 'pid')]
-        if conf is not None:
-            with open(paths[0], 'w') as f: f.write(conf + f'server=127.0.0.1\r\nport={w.port}\nlisten={free_port()}\nlocal=1\nlibrary={os.path.join(base, 'lib')}\n')
-        p = subprocess.Popen([*RUNNER, DEVICE, *paths], stderr=subprocess.PIPE)
-        if during: during(p, paths)
-        try: e = p.communicate(timeout=40)[1]
-        except subprocess.TimeoutExpired: p.kill(); e = p.communicate()[1] + b'TIMEOUT'
-        check(f'device {name}: clean', e == b'', e.decode(errors='replace')[:3000])
-        check(f'device {name}: pid file gone', not os.path.exists(paths[3]))
-        return p.returncode, (read(paths[1]) or b'').decode(), paths[2]
+class Program:
+    """The player's program, driven as the page does it: commands into the FIFO, answers from the files."""
+    def __init__(self, d, name, w, conf='user=me\npassword=secret\nformat=MP3\n', **kw):
+        self.base = os.path.join(d, name); os.makedirs(self.base, exist_ok=True)
+        self.name, self.lib, self.out, self.dir = name, *(os.path.join(self.base, x) for x in ('lib', 'in', 'run'))
+        opts = {'window': 2, 'stall': 5, 'away': 3, **kw}
+        if conf is not None: write(os.path.join(self.base, 'conf'), (conf + f'server=127.0.0.1\r\nport={w.port}\nlisten={free_port()}\nlocal=1\nlibrary={self.lib}\n' + ''.join(f'{k}={v}\n' for k, v in opts.items())).encode())
+        self.p = subprocess.Popen([*RUNNER, DEVICE, *(os.path.join(self.base, x) for x in ('conf', 'log')), self.out, self.dir], stderr=subprocess.PIPE)
+        self.here = True
+        threading.Thread(target=self.beat, daemon=True).start()
+    def beat(self):   # the open page
+        while self.here and self.p.poll() is None:
+            time.sleep(1)
+            if self.here and os.path.exists(os.path.join(self.dir, 'state')): self.tell('here')
+    def rows(self, kind, name='state'): return [x.split('\t')[1:] for x in (read(self.dir, name) or b'').decode(errors='replace').splitlines() if x.startswith(kind + '\t')]
+    def wait(self, what, ok, secs=25):
+        end = time.time() + secs
+        while time.time() < end and self.p.poll() is None:
+            if ok(): return True
+            time.sleep(.05)
+        got = bool(ok())
+        check(f'player {self.name}: {what}', got, (read(self.dir, 'state') or b'').decode(errors='replace') + self.log())
+        return got
+    def link(self, n): return self.wait(f'link {n}', lambda: self.rows('S') and self.rows('S')[0][0] == str(n))
+    def tell(self, line):
+        try: fd = os.open(os.path.join(self.dir, 'cmd'), os.O_WRONLY | os.O_NONBLOCK)
+        except OSError: return   # it has left
+        os.write(fd, line.encode() + b'\n'); os.close(fd)
+    def search(self, words='a'):
+        self.tell('search ' + words)
+        self.wait('search ends', lambda: self.rows('S')[0][1] == '2')
+        self.gen = self.rows('S')[0][2]
+        return self.rows('R', 'results')
+    def job(self, i=0): return (self.rows('J') or [[]] * 9)[i]
+    def state(self, n, i=0): return self.wait(f'job state {n}', lambda: len(self.rows('J')) > i and self.job(i)[1] == str(n))
+    def log(self): return (read(self.base, 'log') or b'').decode(errors='replace')
+    def end(self, tell='quit'):
+        self.here = False
+        if tell and self.p.poll() is None: self.tell(tell)
+        try: e = self.p.communicate(timeout=20)[1]
+        except subprocess.TimeoutExpired: self.p.kill(); e = self.p.communicate()[1] + b'TIMEOUT'
+        check(f'player {self.name}: clean end', e == b'' and self.p.returncode == 0, e.decode(errors='replace')[:3000])
+        check(f'player {self.name}: nothing left in the run folder', os.listdir(self.dir) == [], str(os.listdir(self.dir)))
+        check(f'player {self.name}: password not in the log', 'secret' not in self.log())
+
+
+def song(i, artist='Moby', album='Play', size=20000): return id3([('artist', artist), ('album', album), ('title', f'Song {i}')]) + random.Random(i).randbytes(size)
+def attrs(secs, kbps=320): return [(0, kbps), (1, secs), (2, 0)]
+
+
+def program_session(d):
     w = World()
-    User(w, 'no', [('A\\1.mp3', SONG2, MP3)], deny='Banned', speed=9000)
-    User(w, 'anna', [('B\\1.mp3', SONG, MP3), ('B\\2.mp3', SONG2, MP3), ('B\\3.mp3', SONG2, MP3)])
-    User(w, 'eve', [('C\\1.flac', SONG, FLAC)], speed=99999)
-    rc, log, out = go('session', w, '\ufeffuser=me\npassword=secret\n# note\nformat=MP3\nfiles=2\nsearch=first one\nsearch=second\n')
-    check('device: takes the next folder when one refuses', rc == 0 and 'refused: Banned' in log and tree(out) == ['B/1.mp3', 'B/2.mp3'] and read(out, 'B/1.mp3') == SONG, log + str(tree(out)))
-    check('device: both searches, a report, an end', log.count('search: ') == 2 and 'memory: this' in log and '---- end' in log, log)
-    check('device: password not in the log', 'secret' not in log)
-    rc, log, out = go('no file', World(), None)
-    check('device: says what it needs', rc == 1 and 'needs a file soulseek.txt' in log, log)
-    rc, log, out = go('bad login', World(login=False), 'user=me\npassword=x\nsearch=a\n')
-    check('device: login refused', rc == 1 and 'INVALIDPASS' in log, log)
-    def stop(p, paths):
-        end = time.time() + 20
-        while b'search: ' not in (read(paths[1]) or b'') and time.time() < end: time.sleep(.05)
-        p.terminate()
-    rc, log, out = go('stop', World(), 'user=me\npassword=x\nsearch=a\n', stop)
-    check('device: stops when told', rc == 0 and 'stopped' in log and log.count('folders') == 0, log)
+    album = lambda pre, tag='': [(f'{pre}\\{i:02} {tag}Song {i}.mp3', song(i), attrs(100 + i * 7)) for i in (2, 1, 3)]
+    User(w, 'anna', album('M\\Moby\\Play'), speed=5000, extra=[('M\\Moby\\Play\\cover.jpg', bytes(5000), [])])
+    User(w, 'bob', album('X\\play (1999)', 'Moby - '), speed=4000)
+    User(w, 'eve', [('Other\\1.flac', b'x' * 9000, FLAC)], speed=9_000_000)
+    p = Program(d, 'session', w)
+    p.link(1)
+    r = p.search()
+    check('player: one row for one album, the wanted format first', len(r) == 2 and r[0][1] == '3' and r[0][9:] == ['2', 'mp3', 'Play', 'anna'] and r[1][10] == 'flac', str(r))
+    p.tell(f'open {p.gen} 0')
+    p.wait('songs listed by name', lambda: [x[2] for x in p.rows('F', 'files')] == ['01 Song 1.mp3', '02 Song 2.mp3', '03 Song 3.mp3'])
+    p.tell('get 999 0'); p.tell(f'get {p.gen} 77'); p.tell('nonsense'); p.tell('cancel 55'); p.tell('open')
+    p.tell(f'get {p.gen} 0')
+    p.state(3)
+    check('player: album and cover in the library', tree(p.lib) == ['Moby/Play/01 Song 1.mp3', 'Moby/Play/02 Song 2.mp3', 'Moby/Play/03 Song 3.mp3', 'Moby/Play/cover.jpg'], str(tree(p.lib)) + p.log())
+    check('player: the job says so', p.job()[2:4] == ['3', '3'] and p.job()[4] == p.job()[5] and p.job()[-1] == '', str(p.job()))
+    check('player: only one runs', subprocess.run([*RUNNER, DEVICE, 'x', 'y', 'z', p.dir], timeout=20).returncode == 1)
+    p.tell('cancel ' + p.job()[0]); p.wait('off the list', lambda: not p.rows('J'))
+    p.end(None)   # the page is gone: it leaves by itself
+
+
+def program_other(d):
+    w = World()
+    a = [(f'A\\{i}.mp3', song(i), attrs(50 * i)) for i in (1, 2)]
+    User(w, 'no', a, deny='Banned', speed=9_000_000)
+    User(w, 'mute', a, silent=1, speed=8_000_000)
+    User(w, 'ok', a, speed=7_000_000)
+    p = Program(d, 'other', w); p.link(1); p.search(); p.tell(f'get {p.gen} 0')
+    p.wait('refused: the next user at once', lambda: p.job() and p.job()[-2] == 'mute')
+    p.state(3)
+    check('player: silent: the next after a while', p.job()[-2] == 'ok' and len(tree(p.lib)) == 2 and 'nothing arrived' in p.log(), p.log())
+    p.tell(f'get {p.gen} 0 1'); p.wait('one song', lambda: len(p.rows('J')) == 2 and p.job(1)[3] == '1')
+    p.wait('asks for the next user', lambda: p.job(1)[-2] == 'mute'); p.tell('other ' + p.job(1)[0])
+    p.wait('the next when told', lambda: p.job(1)[-2] == 'ok')
+    p.end()
+    w = World(); User(w, 'no', a, deny='Banned')
+    p = Program(d, 'refused', w); p.link(1); p.search(); p.tell(f'get {p.gen} 0'); p.state(4)
+    check('player: nobody left: why', 'refused: Banned' in p.job()[-1], str(p.job()))
+    p.tell('again ' + p.job()[0]); p.wait('again', lambda: p.log().count('failed, refused') >= 6)
+    p.end()
+
+
+def program_artist(d):
+    w = World()
+    User(w, 'u', [('Mix\\1.mp3', song(1, 'A', 'Mix'), MP3), ('Mix\\2.mp3', song(2, 'B', 'Mix'), MP3)])
+    p = Program(d, 'artist', w); p.link(1); p.search(); p.tell(f'get {p.gen} 0'); p.state(5)
+    check('player: which artist', [x[1] for x in p.rows('C')] == ['A', 'B', 'Various Artists'], str(p.rows('C')))
+    p.end()
+    p = Program(d, 'artist', World()); p.link(1); p.state(5)   # asked again after a restart
+    i = p.job()[0]; p.tell(f'artist {i} 9'); p.tell(f'artist {i} 2'); p.state(3)
+    check('player: the answer is taken', tree(p.lib) == ['Various Artists/Mix/1.mp3', 'Various Artists/Mix/2.mp3'] and tree(p.out) == [], str(tree(p.lib)))
+    p.end()
+
+
+def program_link(d):
+    p = Program(d, 'no file', World(), None); p.link(2)
+    check('player: no login', p.rows('S')[0][-1] == 'NOLOGIN', str(p.rows('S'))); p.end()
+    p = Program(d, 'bad login', World(login=False)); p.link(2)
+    check('player: login refused', 'INVALIDPASS' in p.rows('S')[0][-1], str(p.rows('S'))); p.end()
+    w = World(); slow = [('S\\1.mp3', song(1, size=3_000_000), MP3)]
+    User(w, 'u', slow, slow=1)
+    p = Program(d, 'again', w); p.link(1); p.search(); p.tell(f'get {p.gen} 0'); p.state(2)
+    p.wait('bytes come', lambda: int(p.job()[4]) > 100)
+    w.again(); p.wait('the server went away', lambda: 'disconnected' in p.log())
+    p.link(1); p.state(3)
+    check('player: finished after the server came back', len(tree(p.lib)) == 1 and read(p.lib, tree(p.lib)[0]) == slow[0][1], p.log())
+    p.end()
+    w = World(); User(w, 'u', slow, slow=1); usb = os.path.join(d, 'gadget')
+    p = Program(d, 'usb', w, usb=usb); p.link(1); p.search(); p.tell(f'get {p.gen} 0'); p.state(2)
+    p.wait('bytes come', lambda: int(p.job()[4]) > 100)
+    os.mkdir(usb); t = time.time()
+    try: p.p.wait(5)
+    except subprocess.TimeoutExpired: pass
+    check('player: USB storage begins in a download: it lets go of the card at once', p.p.poll() == 0 and time.time() - t < 2 and 'card is needed' in p.log(), p.log()); p.end(None)
+    p = Program(d, 'usb on', World(), usb=usb)
+    try: p.p.wait(5)
+    except subprocess.TimeoutExpired: pass
+    check('player: USB storage is on: it does not start', p.p.poll() == 0, p.log()); p.end(None)
+    p = Program(d, 'stop', World()); p.link(1); p.p.terminate(); p.end(None)
 
 
 def inflate_tests(d):
@@ -533,15 +639,19 @@ def cover_tests(d):
     check('cover: one of another name', read(got[3], 'A/Al/cover.png') == good, str(got[:3]))
     got = go('none', [('q\\x\\back.jpg', good)])
     check('cover: none there: the songs all the same', got[0] == ['A/Al/1.flac'] and 'no cover' in got[2] and '1 done, 0 user not reachable, 0 failed' in got[2], str(got))
-    got = go('mute', [], mute=1)
-    check('cover: no answer: the songs all the same', got[0] == ['A/Al/1.flac'] and 'not listed' in got[2], str(got))
     got = go('up', [('q\\x\\cover.jpg', good)], files=[('q\\x\\1.flac', flac([('artist', 'A'), ('album', 'Al')]), FLAC), ('q\\x\\2.flac', flac([('artist', 'A feat. B'), ('album', 'Al')]), FLAC)])
     check('cover: no vote on the artist', len(got[0]) == 3, str(got))
     entry = lambda name, size: b'\1' + st(name) + u64(size) + st('') + u32(0)
-    for i, f in enumerate((lambda t, x: b'junk', lambda t, x: zlib.compress(u32(t) + st(x) + u32(0xffffffff)), lambda t, x: zlib.compress(u32(t) + st(x) + u32(1) + st(x) + u32(0xffffffff) + entry('cover.jpg', 5000)[:9]),
-                           lambda t, x: zlib.compress(u32(t) + st(x) + u32(1) + st(x) + u32(2) + entry('..\\..\\cover.jpg', 5000) + entry('/cover.jpg', 1 << 60)))):
+    def silent():
+        got = go('mute', [], mute=1)
+        check('cover: no answer: the songs all the same', got[0] == ['A/Al/1.flac'] and 'not listed' in got[2], str(got))
+    def bad(i, f):
         got = go(f'bad{i}', [], list=f)
         check(f'cover: bad list {i} survived', got[0] == ['A/Al/1.flac'], str(got))
+    lists = (lambda t, x: b'junk', lambda t, x: zlib.compress(u32(t) + st(x) + u32(0xffffffff)), lambda t, x: zlib.compress(u32(t) + st(x) + u32(1) + st(x) + u32(0xffffffff) + entry('cover.jpg', 5000)[:9]),
+                           lambda t, x: zlib.compress(u32(t) + st(x) + u32(1) + st(x) + u32(2) + entry('..\\..\\cover.jpg', 5000) + entry('/cover.jpg', 1 << 60)))
+    with cf.ThreadPoolExecutor() as pool:   # each waits for a list that never comes
+        for f in [pool.submit(silent)] + [pool.submit(bad, i, f) for i, f in enumerate(lists)]: f.result()
 
 
 def sorted_download_tests(d):
@@ -558,16 +668,11 @@ def sorted_download_tests(d):
         out += c
     o, e = p.communicate(b'artist 9\nartist 2\nquit\n')
     check('pc: asked, answered, sorted', tree(lib) == ['B/Mix/1.flac', 'B/Mix/2.flac'] and b'No such number' in o and not e, (out + o + e).decode(errors='replace'))
-    w = World(); User(w, 'u', [('z\\1.mp3', id3([('artist', 'Moby'), ('album', 'Play')]) + bytes(300), MP3)])
-    conf, log = os.path.join(d, 'c'), os.path.join(d, 'l')
-    write(conf, f'user=a\npassword=b\nsearch=a\nserver=127.0.0.1\nport={w.port}\nlisten={free_port()}\nlocal=1\nlibrary={lib}\n'.encode())
-    subprocess.run([*RUNNER, DEVICE, conf, log, os.path.join(d, 'in2'), os.path.join(d, 'pid')], timeout=40)
-    check('player: sorted by itself', 'moby/PLAY/1.mp3' in tree(lib) and '1 file to ' in read(log).decode(), read(log).decode())
 
 
 def main():
     with tempfile.TemporaryDirectory() as d:
-        tests = login_tests, download_tests, resume_tests, failure_tests, crowd_tests, hostile_tests, device_tests, inflate_tests, tag_tests, sort_tests, cover_tests, sorted_download_tests
+        tests = login_tests, download_tests, resume_tests, failure_tests, crowd_tests, hostile_tests, program_session, program_other, program_artist, program_link, inflate_tests, tag_tests, sort_tests, cover_tests, sorted_download_tests
         dirs = [os.path.join(d, t.__name__) for t in tests]
         for p in dirs: os.mkdir(p)
         with cf.ThreadPoolExecutor() as pool:  # they share nothing but the counters
